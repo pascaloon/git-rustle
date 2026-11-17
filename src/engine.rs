@@ -202,6 +202,38 @@ struct Timing {
     marks: Vec<(String, Duration)>,
 }
 
+pub struct OpenedDirectory {
+    repo: gix::Repository,
+    refs: git::RefSnapshot,
+    root: PathBuf,
+    cache_path: Option<PathBuf>,
+}
+
+impl OpenedDirectory {
+    pub fn read(path: &Path, pinned: bool) -> git::Result<Self> {
+        let repo = git::open(path)?;
+        let root = std::fs::canonicalize(repo.workdir().unwrap_or(repo.path()))?;
+        if pinned && !crate::recent::same(&std::fs::canonicalize(path)?, &root) {
+            return Err("The pinned folder is no longer a repository root.".into());
+        }
+        let refs = git::snapshot_refs(&repo)?;
+        let cache_path = std::fs::canonicalize(repo.git_dir())
+            .ok()
+            .as_deref()
+            .and_then(cache::cache_path);
+        Ok(Self {
+            repo,
+            refs,
+            root,
+            cache_path,
+        })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+}
+
 impl Timing {
     fn new(start: Instant) -> Self {
         Timing {
@@ -534,16 +566,34 @@ impl Engine {
     pub fn repository_root(&self) -> Option<&Path> {
         self.repo.as_ref().map(|r| r.workdir().unwrap_or(r.path()))
     }
+    pub fn switching_blocked(&self) -> bool {
+        self.operation_busy
+            || self.repository_edit_busy
+            || self
+                .operation_request
+                .as_ref()
+                .is_some_and(|request| !matches!(request, git::operations::Request::Inspect))
+            || self.app.pending.busy
+            || self.app.pending.request.is_some()
+            || self.app.branches.busy
+            || self.app.checkout_request.is_some()
+            || self.app.settings.saving
+    }
     pub fn reference_storage_reftable(&self) -> bool {
         self.repo.as_ref().is_some_and(git::refs::is_reftable)
     }
     pub fn landing(&self) -> bool {
         self.repo_seen && self.repo.is_none()
     }
-    pub fn open_directory(&self, path: PathBuf) -> Self {
+    pub fn open_directory(&self, directory: OpenedDirectory, start: Instant) -> Self {
         // Release the desktop task from this engine's receiver immediately.
         let _ = self.tx.try_send(Msg::Wake);
-        Self::new(path, self.no_cache, Instant::now())
+        Self::start(
+            directory.root.clone(),
+            self.no_cache,
+            start,
+            Some(directory),
+        )
     }
     pub fn forget_repository(&mut self, path: PathBuf) {
         if self.recents_loading {
@@ -559,9 +609,20 @@ impl Engine {
         });
     }
     pub fn new(path: PathBuf, no_cache: bool, start: Instant) -> Self {
+        Self::start(path, no_cache, start, None)
+    }
+
+    fn start(
+        path: PathBuf,
+        no_cache: bool,
+        start: Instant,
+        directory: Option<OpenedDirectory>,
+    ) -> Self {
         let (tx, rx) = async_channel::unbounded();
         let cache_path = if no_cache {
             None
+        } else if let Some(directory) = &directory {
+            directory.cache_path.clone()
         } else {
             find_git_dir(&path).as_deref().and_then(cache::cache_path)
         };
@@ -572,8 +633,12 @@ impl Engine {
         });
         let repo_tx = tx.clone();
         thread::spawn(move || {
-            let result =
-                git::open(&path).and_then(|repo| Ok((repo.clone(), git::snapshot_refs(&repo)?)));
+            let result = match directory {
+                Some(directory) => Ok((directory.repo, directory.refs)),
+                None => {
+                    git::open(&path).and_then(|repo| Ok((repo.clone(), git::snapshot_refs(&repo)?)))
+                }
+            };
             let opened = result.is_ok();
             let recent_path = result
                 .as_ref()
@@ -1968,9 +2033,15 @@ mod tests {
         assert!(matches!(e.app.load, LoadState::Error(_)));
         let repo = fixture();
         let old_messages = e.messages();
-        e = e.open_directory(repo.path().join("does-not-exist"));
-        until(&mut e, Engine::landing);
-        e = e.open_directory(repo.path().into());
+        assert!(OpenedDirectory::read(&repo.path().join("does-not-exist"), true).is_err());
+        assert!(e.landing());
+        let nested = repo.path().join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        assert!(OpenedDirectory::read(&nested, true).is_err());
+        e = e.open_directory(
+            OpenedDirectory::read(&nested, false).unwrap(),
+            Instant::now(),
+        );
         assert!(!old_messages.same_channel(&e.messages()));
         until(&mut e, |e| e.app.history.len() == 2 && !e.app.is_walking());
         assert!(!e.landing());

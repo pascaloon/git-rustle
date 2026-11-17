@@ -254,6 +254,24 @@ link repository documentation to local run artifacts. Historical results remain
 available in Git history. Documentation-only edits need link/command review, not
 new performance runs.
 
+## Workspace navigation
+
+Run `scripts/benchmark-workspaces.ps1 -OutputDirectory target/bench/<run>
+-Samples 15` to measure opening a pin from the welcome screen, switching
+between pinned clones, and expanding the sidebar. Repository timings include
+history, pending state and selected pin paint. The hover scenario calls the
+application hover handler and checks that the main content bounds are identical
+before expansion, during the overlay, and after collapse. Management coverage
+checks pinning, unpinning, grouped settings migration, missing-checkout recovery,
+and commit-draft restoration. Run the shared
+startup comparison separately. Use `benchmark-landing.ps1 -Baseline <exe>` for
+the existing welcome and recent-repository flows. Capture workspace views using
+[the screenshot workflow](app-screenshots.md).
+
+Use `-Scenarios workspace-grouped` to measure the same operations with pins
+assigned to groups. Use `workspace-groups` to verify creating and renaming
+groups, saving assignments, and preserving both cloned worktrees.
+
 ## Graph scenarios
 
 ### New branch creates and checks out

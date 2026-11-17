@@ -34,6 +34,7 @@ impl Desktop {
         commit_time: i64,
         row_index: usize,
         compact: bool,
+        hide_metadata: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let app = &self.engine.app;
@@ -242,6 +243,9 @@ impl Desktop {
             div()
                 .flex_1()
                 .min_w_0()
+                .when(row_index == 1 && self.workspace_scenario(), |subject| {
+                    subject.relative().children(self.workspace_subject_probe())
+                })
                 .text_ellipsis()
                 .overflow_hidden()
                 .whitespace_nowrap()
@@ -252,8 +256,11 @@ impl Desktop {
                 }))
                 .child(self.matches.styled(subject.to_owned())),
         );
+        r = r.child(middle);
+        if hide_metadata {
+            return r;
+        }
         r = r
-            .child(middle)
             .child(
                 row()
                     .w(px(150.))
@@ -328,6 +335,7 @@ impl Desktop {
             commit.commit_time,
             index,
             true,
+            false,
             cx,
         )
         .on_click(
@@ -350,6 +358,6 @@ impl Desktop {
     }
 
     pub(super) fn conflict_details(&self, cx: &mut Context<Self>) -> AnyElement {
-        self.details_panel(true, cx)
+        self.details_panel(true, false, cx)
     }
 }

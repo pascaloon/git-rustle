@@ -6,6 +6,27 @@ Pass a repository or any directory inside it on the command line. Use
 `--no-cache` to skip persistent cache reads and writes for that session. Outside
 a repository, the welcome screen lists recent projects and offers a folder picker.
 
+## Pin repositories to your workspace
+
+The left sidebar shows your pinned checkouts as icons. Hover over the sidebar to
+see their names. The expanded sidebar overlays the current view.
+
+- Select the house icon to open the welcome page and recent repositories.
+- Click the pin beside a recent repository’s close icon. In an open repository,
+  hover over its name to reveal the pin. Click a filled pin to unpin.
+- Select a sidebar icon to open its checkout. The expanded sidebar shows parent
+  folder names for same-name checkouts. Hover over a repository for its full path.
+- Click **+** at the top of the expanded sidebar to create a group. Click the
+  folder icon beside a pinned checkout to move that checkout into a group or
+  back to **Ungrouped**. Use **…** beside a group name to rename or remove it.
+  Removing a group moves its pins to **Ungrouped**.
+
+Pins and groups are saved across launches. Existing pins start in **Ungrouped**.
+Unsubmitted commit drafts are kept per checkout while the window stays open.
+In narrow windows, author and time are available in commit details.
+
+## Inspect repository history
+
 A clean repository opens at HEAD. If you have uncommitted changes, the graph
 selects **Pending changes**. Click **HEAD** to return to the checked-out commit.
 

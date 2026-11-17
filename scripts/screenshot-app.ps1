@@ -1,6 +1,6 @@
 param(
     [string]$Candidate = "$PSScriptRoot/../target/release/git-rustle.exe",
-    [ValidateSet('graph','branches','settings','settings-project','settings-gitlab','settings-github','theme-toggle','commit-details','commit-diff','landing','pending','pending-diff','operations','history','rebase-plan','tag-dialog','checkout-dialog','graph-menu','branches-hierarchy','cleanup-review','external-tools','ref-storage','search','diff','stash-panel','remote-checkout','detached-commit','graph-selection-boundary','ghost-files-github','ghost-files-gitlab','request-branches','request-branches-menu','graph-request-menu','graph-request-compose','graph-new-branch','graph-new-branch-review','graph-reset','graph-reset-review','graph-delete','graph-delete-review','graph-branch-menu','graph-branch-menu-edge','graph-polish','graph-polish-detached','ai-settings','ai-commit','ai-summary','ai-rebase','ai-rebase-cancel','ai-rebase-error','ai-merge','ai-merge-cancel','ai-merge-error','ai-conflict','ai-conflict-rebase','ai-conflict-pull','ai-stale','ai-cancel','ai-error')]
+    [ValidateSet('graph','branches','settings','settings-project','settings-gitlab','settings-github','theme-toggle','commit-details','commit-diff','landing','workspace-landing','workspace-switch','workspace-manage','workspace-expanded','workspace-header-pin','workspace-header-unpinned','workspace-focus','workspace-groups','workspace-grouped','workspace-group-picker','pending','pending-diff','operations','history','rebase-plan','tag-dialog','checkout-dialog','graph-menu','branches-hierarchy','cleanup-review','external-tools','ref-storage','search','diff','stash-panel','remote-checkout','detached-commit','graph-selection-boundary','ghost-files-github','ghost-files-gitlab','request-branches','request-branches-menu','graph-request-menu','graph-request-compose','graph-new-branch','graph-new-branch-review','graph-reset','graph-reset-review','graph-delete','graph-delete-review','graph-branch-menu','graph-branch-menu-edge','graph-polish','graph-polish-detached','ai-settings','ai-commit','ai-summary','ai-rebase','ai-rebase-cancel','ai-rebase-error','ai-merge','ai-merge-cancel','ai-merge-error','ai-conflict','ai-conflict-rebase','ai-conflict-pull','ai-stale','ai-cancel','ai-error')]
     [string[]]$Scenarios = @('graph','branches','settings','diff','stash-panel'),
     [string]$OutputDirectory = "$PSScriptRoot/../target/bench/screenshots-$([DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss'))-$([Guid]::NewGuid().ToString('N').Substring(0,8))",
     [ValidateRange(10,120)][int]$TimeoutSeconds = 30,
@@ -18,6 +18,11 @@ if ($LegacyClaude -and $AiProvider -ne 'Claude') { throw 'LegacyClaude requires 
 if(@($Scenarios|Where-Object{$_-in@('branches-hierarchy','cleanup-review')}).Count){
     if(@($Scenarios|Where-Object{$_-notin@('branches-hierarchy','cleanup-review')}).Count){throw 'Capture branch cleanup views separately'}
     & "$PSScriptRoot/benchmark-branch-cleanup.ps1" -Candidate $Candidate -Scenarios $Scenarios -Stages Screenshots -Theme $Theme -MinimumWindow:($WindowSize -eq '900x600') -OutputDirectory $OutputDirectory
+    return
+}
+if (@($Scenarios | Where-Object { $_ -like 'workspace-*' }).Count) {
+    if (@($Scenarios | Where-Object { $_ -notlike 'workspace-*' }).Count) { throw 'Capture workspace views separately' }
+    & "$PSScriptRoot/benchmark-workspaces.ps1" -Candidate $Candidate -Scenarios $Scenarios -Screenshots -Theme $Theme -WindowSize $WindowSize -TimeoutSeconds $TimeoutSeconds -DisableDirectComposition:$DisableDirectComposition -OutputDirectory $OutputDirectory
     return
 }
 if($Scenarios -contains 'remote-checkout'){

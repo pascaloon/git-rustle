@@ -21,19 +21,23 @@ pub enum Change {
     Forget(PathBuf),
 }
 
-fn same(a: &Path, b: &Path) -> bool {
+pub(crate) fn same(a: &Path, b: &Path) -> bool {
     // Canonicalization adds the extended Windows prefix; accept ordinary paths,
     // slash aliases and case aliases from an existing history file as well.
-    fn key(path: &Path) -> String {
-        let text = path.to_string_lossy().replace('/', r"\");
-        let text = if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
-            format!(r"\\{unc}")
-        } else {
-            text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
-        };
-        text.to_lowercase()
+    a == b || path_key(a) == path_key(b)
+}
+
+pub(crate) fn display_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else {
+        text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
     }
-    a == b || key(a) == key(b)
+}
+
+pub(crate) fn path_key(path: &Path) -> String {
+    display_path(path).replace('/', r"\").to_lowercase()
 }
 
 pub fn update(path: &Path, change: Change) -> io::Result<Vec<PathBuf>> {

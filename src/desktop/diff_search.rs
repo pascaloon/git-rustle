@@ -80,6 +80,7 @@ impl Desktop {
         let mut requested = false;
         let mut completed = false;
         let mut auto_selected = false;
+        let sidebar_width = self.sidebar_width();
         let repository_root = self
             .engine
             .repository_root()
@@ -258,10 +259,12 @@ impl Desktop {
                 if let Some(target) = target {
                     let match_offset = hit.offset.unwrap_or(0);
                     if self.word_wrap {
-                        let width =
-                            (f32::from(window.viewport_size().width) - self.diff_sidebar - 6.)
-                                / if single { 1. } else { 2. }
-                                - 68.;
+                        let width = (f32::from(window.viewport_size().width)
+                            - sidebar_width
+                            - self.diff_sidebar
+                            - 6.)
+                            / if single { 1. } else { 2. }
+                            - 68.;
                         self.wrap_layout
                             .update(view.id, hit.file, diff, width, window);
                     } else {

@@ -52,6 +52,7 @@ mod status;
 mod todo_bench;
 mod toolbar_bench;
 mod update;
+mod workspace_view;
 
 pub fn run(mut engine: Engine) {
     let appearance = crate::appearance::Preferences::load().unwrap_or_default();
@@ -116,6 +117,7 @@ pub fn run(mut engine: Engine) {
                             || v.engine.app.pending.busy
                             || v.engine.app.branches.busy
                             || v.engine.app.settings.saving
+                            || v.workspaces.saving
                             || v.tools_config_busy()
                         {
                             v.notice = "Waiting for the active operation to finish…".into();
@@ -233,7 +235,7 @@ struct Desktop {
     ghost_checkout_bench: ghost_checkout_bench::State,
     conflicts_bench: conflicts_bench::State,
     picking_directory: bool,
-    opening_directory: bool,
+    workspaces: workspace_view::State,
     engine: Engine,
     operations: operations::Panel,
     stashes: stashes::State,
@@ -1087,6 +1089,7 @@ impl Desktop {
     }
 
     fn new(mut engine: Engine, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::load_workspaces(cx);
         let ai = ai::State::new(window, cx);
         let operations = operations::Panel::new(window, cx);
         engine.mark("GPUI window ready");
@@ -1198,7 +1201,7 @@ impl Desktop {
                             match v.scenario.as_deref() {
                                 Some("landing-open") if v.engine.landing() => {
                                     if let Some(path) = std::env::var_os("GIT_RUSTLE_LANDING_REPO") {
-                                        v.open_repository(path.into(), cx);
+                                        v.open_repository(path.into(), workspace_view::Open::Folder, window, cx);
                                     }
                                 }
                                 Some("landing-forget") if v.engine.landing() => {
@@ -1467,6 +1470,7 @@ impl Desktop {
                             && !v.engine.app.pending.busy
                             && !v.engine.app.branches.busy
                             && !v.engine.app.settings.saving
+                            && !v.workspaces.saving
                             && !v.tools_config_busy())
                         {
                             if let Some(path) = std::env::var_os("GIT_RUSTLE_DUMP") {
@@ -1508,7 +1512,7 @@ impl Desktop {
             ghost_checkout_bench: Default::default(),
             conflicts_bench: Default::default(),
             picking_directory: false,
-            opening_directory: false,
+            workspaces: Default::default(),
             engine,
             operations,
             stashes: Default::default(),
@@ -1574,7 +1578,7 @@ impl Desktop {
         }
     }
     fn sync_window_title(&mut self, window: &mut Window) {
-        let title_project = if self.engine.landing() {
+        let title_project = if self.engine.landing() || self.workspaces.welcome {
             ""
         } else {
             &self.engine.app.repo_name
@@ -2510,7 +2514,8 @@ impl Desktop {
                 }))
             })
     }
-    fn graph_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn graph_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let compact = self.compact_workspace_graph(window);
         row()
             .relative()
             .children(self.todo_probe(0))
@@ -2572,7 +2577,7 @@ impl Desktop {
                 },
             )
             .child(div().flex_1())
-            .child(self.search_box(cx))
+            .child(self.search_box(compact, cx))
             .child(self.graph_count())
             .into_any_element()
     }
@@ -2603,7 +2608,7 @@ impl Desktop {
         let list = uniform_list(
             "history",
             n,
-            cx.processor(|v, range: std::ops::Range<usize>, _, cx| {
+            cx.processor(|v, range: std::ops::Range<usize>, window, cx| {
                 v.viewport_rows[0] = v.viewport_rows[0].max(range.len());
                 v.reset_avatar_repository();
                 let app = &v.engine.app;
@@ -2622,6 +2627,7 @@ impl Desktop {
                     .select_many(&v.engine.app, range.clone(), &selected_ids);
                 let app = &v.engine.app;
                 let graph_width = v.graph_width;
+                let compact = v.compact_workspace_graph(window);
                 range
                     .map(|row_index| {
                         let selected =
@@ -2743,6 +2749,7 @@ impl Desktop {
                                 rec.commit_time,
                                 row_index,
                                 false,
+                                compact,
                                 cx,
                             );
                         } else {
@@ -2843,7 +2850,7 @@ impl Desktop {
             )
             .into_any_element()
     }
-    fn search_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn search_box(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let choices = [
             ("", "All fields"),
             ("m: ", "Message"),
@@ -2891,7 +2898,7 @@ impl Desktop {
         div()
             .relative()
             .flex_1()
-            .min_w(px(180.))
+            .min_w(px(if compact { 220. } else { 180. }))
             .max_w(px(420.))
             .children(self.toolbar_bounds_probe(0))
             .child(
@@ -3117,13 +3124,16 @@ impl Desktop {
                 )
             })
     }
-    fn details(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        self.details_panel(false, cx)
+    fn details(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.details_panel(false, self.compact_workspace_graph(window), cx)
     }
-    fn details_panel(&self, workflow: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn details_panel(&self, workflow: bool, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let app = &self.engine.app;
         let mut panel = column()
             .w(px(self.pane_width))
+            .when(self.sidebar_width() > 0., |panel| {
+                panel.max_w(relative(if compact { 0.45 } else { 0.55 }))
+            })
             .flex_shrink_0()
             .h_full()
             .bg(rgb(palette().bg))
@@ -3247,7 +3257,10 @@ impl Desktop {
             let single = view.current_change().is_some_and(|c| {
                 matches!(c.kind, diff::ChangeKind::Added | diff::ChangeKind::Deleted)
             });
-            let width = (f32::from(window.viewport_size().width) - self.diff_sidebar - 6.)
+            let width = (f32::from(window.viewport_size().width)
+                - self.sidebar_width()
+                - self.diff_sidebar
+                - 6.)
                 / if single { 1. } else { 2. }
                 - 68.;
             let started = Instant::now();
@@ -3735,16 +3748,27 @@ impl Desktop {
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_window_title(window);
-        if self.engine.landing()
-            || (self.opening_directory && self.engine.repository_path().is_empty())
-        {
+        self.workspace_hover_changed(window);
+        self.workspace_scenario_schedule(window, cx);
+        if self.engine.landing() || self.workspaces.welcome {
             let landing = self.landing_page(window, cx);
+            let body = self.workspace_body(landing, window, cx);
             return column()
                 .relative()
                 .size_full()
-                .child(landing)
+                .track_focus(&self.select_focus)
+                .capture_key_down(cx.listener(|v, e, window, cx| {
+                    v.workspace_group_key(e, window, cx);
+                }))
+                .font_family("Segoe UI")
+                .text_size(px(14.))
+                .text_color(rgb(palette().text))
+                .child(body)
                 .child(self.status_bar(cx))
+                .children(self.status_details(cx))
+                .children(self.operations_overlay(cx))
                 .children(self.update_dialog(cx))
+                .children(self.workspace_group_dialog(cx))
                 .into_any_element();
         }
         self.sync_inputs(window, cx);
@@ -3766,7 +3790,7 @@ impl Render for Desktop {
         } else {
             column()
                 .flex_1()
-                .child(self.graph_toolbar(cx))
+                .child(self.graph_toolbar(window, cx))
                 .child(
                     row()
                         .flex_1()
@@ -3936,6 +3960,7 @@ impl Render for Desktop {
         }
         if self.scenario_started
             && self.scenario.is_some()
+            && !self.workspace_scenario()
             && !self.scenario_presented
             && self.scenario_ready()
             && (!matches!(
@@ -3993,6 +4018,9 @@ impl Render for Desktop {
             .size_full()
             .track_focus(&self.select_focus)
             .capture_key_down(cx.listener(|v, e: &KeyDownEvent, window, cx| {
+                if v.workspace_group_key(e, window, cx) {
+                    return;
+                }
                 if v.ai.show_result {
                     if e.keystroke.key == "escape" {
                         v.ai_action(ai::Action::Close, window, cx);
@@ -4107,14 +4135,20 @@ impl Render for Desktop {
             }))
             .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, window, cx| {
                 if v.resizing_graph && e.pressed_button == Some(MouseButton::Left) {
-                    v.graph_width = (f32::from(e.position.x) - 8.).clamp(
+                    v.graph_width = (f32::from(e.position.x) - v.sidebar_width() - 8.).clamp(
                         28.,
-                        (f32::from(window.viewport_size().width) - v.pane_width - 250.).max(28.),
+                        (f32::from(window.viewport_size().width)
+                            - v.sidebar_width()
+                            - v.pane_width
+                            - 250.)
+                            .max(28.),
                     );
                     cx.notify();
                 }
                 if v.resizing_diff && e.pressed_button == Some(MouseButton::Left) {
-                    v.diff_sidebar = f32::from(e.position.x).clamp(200., 600.);
+                    let width = f32::from(window.viewport_size().width) - v.sidebar_width();
+                    v.diff_sidebar = (f32::from(e.position.x) - v.sidebar_width())
+                        .clamp(200., (width - 250.).clamp(200., 600.));
                     cx.notify();
                 }
                 if v.resizing && e.pressed_button == Some(MouseButton::Left) {
@@ -4146,25 +4180,38 @@ impl Render for Desktop {
             .font_family("Segoe UI")
             .text_size(px(14.))
             .child(
-                row()
-                    .h(px(68.))
-                    .flex_shrink_0()
-                    .px_4()
-                    .border_b_1()
-                    .border_color(rgb(palette().line))
-                    .children(self.provider_icon())
-                    .child(
-                        column()
-                            .flex_1()
-                            .overflow_hidden()
-                            .child(div().text_size(px(18.)).child(app.repo_name.clone()))
-                            .child(caption(self.engine.repository_path()).whitespace_nowrap()),
-                    )
-                    .child(self.button("explorer", "", Action::Explorer, cx))
-                    .child(self.button("terminal", "", Action::Terminal, cx)),
+                self.workspace_body(
+                    column()
+                        .flex_1()
+                        .h_full()
+                        .child(
+                            row()
+                                .h(px(68.))
+                                .flex_shrink_0()
+                                .px_4()
+                                .border_b_1()
+                                .border_color(rgb(palette().line))
+                                .children(self.provider_icon())
+                                .child(
+                                    column()
+                                        .flex_1()
+                                        .items_start()
+                                        .overflow_hidden()
+                                        .child(self.repository_title(cx))
+                                        .child(
+                                            caption(self.engine.repository_path())
+                                                .whitespace_nowrap(),
+                                        ),
+                                )
+                                .child(self.button("explorer", "", Action::Explorer, cx))
+                                .child(self.button("terminal", "", Action::Terminal, cx)),
+                        )
+                        .child(self.tabs(cx))
+                        .child(content),
+                    window,
+                    cx,
+                ),
             )
-            .child(self.tabs(cx))
-            .child(content)
             .child(self.status_bar(cx))
             .children(self.status_details(cx))
             .children(dialog)
@@ -4177,6 +4224,7 @@ impl Render for Desktop {
             .children(self.update_dialog(cx))
             .children(self.ref_storage_confirmation(cx))
             .children(self.ai_overlay(cx))
+            .children(self.workspace_group_dialog(cx))
             .into_any_element()
     }
 }

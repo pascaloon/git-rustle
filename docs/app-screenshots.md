@@ -40,6 +40,21 @@ passing the pixel checks is not automatically an acceptable UI. Images from
 different runs may differ due to paths, dates, asynchronous activity or fonts;
 do not use byte equality as a general visual regression oracle.
 
+## Workspace coverage
+
+For the workspace views, run `screenshot-app.ps1 -Scenarios
+workspace-landing,workspace-switch,workspace-expanded` in a dedicated output
+directory. Repeat with `-WindowSize 900x600`. The first view shows recent
+repositories and their pin controls, the second shows the collapsed rail with
+the second clone selected, and the third shows the hover overlay. Compare
+content position between the two repository views, and check the house,
+active pin, header pin, checkout names, and footer.
+
+Use `workspace-groups` to capture the sidebar after creating two groups,
+moving same-name clones, and renaming a group. `workspace-grouped` loads
+saved groups and checks that expanding the sidebar leaves pin positions fixed.
+Use `workspace-group-picker` to capture the move dialog and its checkout path.
+
 ## Appearance coverage
 
 `Settings → General → Appearance` offers **Black**, **Dark** and **Light** in a

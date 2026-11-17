@@ -36,6 +36,7 @@ mod engine;
 mod external_tools;
 mod selectable;
 mod update;
+mod workspaces;
 use std::path::PathBuf;
 use std::time::Instant;
 struct Options {
