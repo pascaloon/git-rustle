@@ -40,6 +40,10 @@ including preservation of unrelated changes and Undo/Redo where applicable.
 Run relevant functional tests, formatting and lint checks. For performance,
 follow the requirements below and the linked workflow.
 
+Use debug builds for intermediate implementation, troubleshooting, and native
+validation. When a release build is needed for final validation or performance
+measurement, wait until the change passes its debug checks.
+
 Report exactly what was verified and any limitations or unresolved regressions.
 Automated action and paint checks do not establish physical input behavior,
 interactive desktop composition, display scanout, or human UX judgment. Never
@@ -48,13 +52,16 @@ report screenshot review separately from behavioral and performance validation.
 
 # Performance expectations
 
-Performance is a primary product requirement. Benchmark notable changes using
-[the benchmark workflow](docs/benchmarking.md), preserving a baseline executable
-before changing code. Measure the affected operation as well as startup when
-relevant; startup alone cannot establish that remote previews or scrolling stay
-fast. Record raw samples and a Markdown report with results and limitations under
-the ignored `target/bench/<run>` directory. Keep generated benchmark artifacts out
-of version control; commit only benchmark instructions, scripts, and harness code.
+Performance is a primary product requirement. Benchmark changes that could
+meaningfully affect performance. Skip performance runs when you are highly
+confident the change has no meaningful performance impact, and briefly state
+why in the validation summary. Continue the relevant functional and visual checks.
 
-Documentation-only changes do not require performance runs. Previous measurements
-are not substitutes for measuring a new implementation.
+When benchmarking, follow [the benchmark workflow](docs/benchmarking.md) and
+preserve a release baseline before editing code. Measure the affected operation
+and include startup when relevant. Record raw samples and a Markdown report with
+results and limitations under the ignored `target/bench/<run>` directory. Keep
+generated benchmark artifacts out of version control.
+
+Documentation-only changes do not require performance runs. When a benchmark is
+needed, collect fresh measurements on the new implementation.

@@ -1,9 +1,14 @@
 # Benchmark workflow
 
-Run benchmarks from PowerShell at the repository root. Before changing code,
-preserve a release build. Afterward, measure the operation you changed and
-compare startup when the change could affect it. Documentation-only changes
-need link and command review.
+Use debug builds for intermediate checks. When a change could meaningfully
+affect performance, run benchmarks from PowerShell at the repository root.
+Preserve a release baseline before editing, then measure the affected operation
+on the final release build. Compare startup when relevant.
+
+Skip performance runs when you are highly confident the change has no meaningful
+performance impact. Record the reason in the validation summary and run the
+applicable functional and visual checks. Documentation-only changes need link
+and command review.
 
 For a specific feature, see the [scenario runners](benchmarks/README.md),
 [graph scenarios](#graph-scenarios), or
