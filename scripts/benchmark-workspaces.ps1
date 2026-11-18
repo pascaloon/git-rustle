@@ -1,6 +1,6 @@
 param(
     [string]$Candidate = "$PSScriptRoot/../target/release/git-rustle.exe",
-    [ValidateSet('workspace-landing','workspace-switch','workspace-manage','workspace-expanded','workspace-header-pin','workspace-header-unpinned','workspace-focus','workspace-groups','workspace-grouped','workspace-group-picker')]
+    [ValidateSet('workspace-landing','workspace-switch','workspace-switch-busy','workspace-manage','workspace-expanded','workspace-header-pin','workspace-header-unpinned','workspace-focus','workspace-groups','workspace-grouped','workspace-group-picker')]
     [string[]]$Scenarios = @('workspace-switch','workspace-manage','workspace-expanded'),
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateRange(1,100)][int]$Samples = 15,
@@ -157,7 +157,8 @@ try {
                 [pscustomobject]@{
                     scenario = $scenario; sample = $sample
                     landingOpenMs = (Read-Mark $trace 'workspace landing open')
-                    pinSwitchMs = (Read-Mark $trace 'workspace pin switch')
+                    pinSwitchMs = if ($scenario -ne 'workspace-switch-busy') { Read-Mark $trace 'workspace pin switch' }
+                    recentSwitchMs = if ($scenario -eq 'workspace-switch-busy') { Read-Mark $trace 'workspace recent switch' }
                     expandMs = if ($scenario -in @('workspace-expanded','workspace-manage','workspace-groups','workspace-grouped')) { Read-Mark $trace 'workspace hover expand' }
                     collapseMs = if ($scenario -eq 'workspace-manage') { Read-Mark $trace 'workspace hover collapse' }
                     headerPinMs = if ($scenario -in @('workspace-header-pin','workspace-header-unpinned')) { Read-Mark $trace 'repository pin reveal' }
@@ -174,7 +175,7 @@ try {
         ConvertTo-Json -InputObject @($results) | Set-Content -LiteralPath (Join-Path $OutputDirectory 'samples.json')
         $summary = foreach ($group in ($results | Group-Object scenario)) {
             $open = @($group.Group.landingOpenMs | Sort-Object)
-            $switch = @($group.Group.pinSwitchMs | Sort-Object)
+            $switch = @(if ($group.Name -eq 'workspace-switch-busy') { $group.Group.recentSwitchMs | Sort-Object } else { $group.Group.pinSwitchMs | Sort-Object })
             $expand = @($group.Group.expandMs | Where-Object { $null -ne $_ } | Sort-Object)
             $pin = @($group.Group.headerPinMs | Where-Object { $null -ne $_ } | Sort-Object)
             $median = [Math]::Ceiling($group.Count * 0.5) - 1

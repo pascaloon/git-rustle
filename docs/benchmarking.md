@@ -271,6 +271,9 @@ the existing welcome and recent-repository flows. Capture workspace views using
 Use `-Scenarios workspace-grouped` to measure the same operations with pins
 assigned to groups. Use `workspace-groups` to verify creating and renaming
 groups, saving assignments, and preserving both cloned worktrees.
+Use `workspace-switch-busy` to open a recent checkout from Home while the
+previous repository still has a history worker running. The scenario keeps that
+worker blocked until the new checkout's history and selected pin paint.
 
 ## Graph scenarios
 

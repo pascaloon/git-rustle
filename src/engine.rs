@@ -585,15 +585,23 @@ impl Engine {
     pub fn landing(&self) -> bool {
         self.repo_seen && self.repo.is_none()
     }
-    pub fn open_directory(&self, directory: OpenedDirectory, start: Instant) -> Self {
+    pub fn open_directory(&mut self, directory: OpenedDirectory, start: Instant) -> Self {
         // Release the desktop task from this engine's receiver immediately.
         let _ = self.tx.try_send(Msg::Wake);
-        Self::start(
+        let mut next = Self::start(
             directory.root.clone(),
             self.no_cache,
             start,
             Some(directory),
-        )
+        );
+        // The previous engine is dropped on the UI thread. Keep its worker
+        // handles until they finish or the application shuts down.
+        next.finishing = std::mem::take(&mut self.finishing);
+        if let Some(walker) = self.walker.take() {
+            walker.cancel();
+            next.finishing.push(walker);
+        }
+        next
     }
     pub fn forget_repository(&mut self, path: PathBuf) {
         if self.recents_loading {
@@ -739,6 +747,8 @@ impl Engine {
         self.rx.clone()
     }
     pub fn tick(&mut self, message: Option<Msg>) {
+        self.finishing
+            .retain(|w| w.handle.as_ref().is_some_and(|h| !h.is_finished()));
         self.advance(message);
         self.advance(None);
     }
@@ -1869,9 +1879,6 @@ impl Engine {
                     } else {
                         "cache write failed"
                     });
-                    // Reap finished threads.
-                    self.finishing
-                        .retain(|w| w.handle.as_ref().is_some_and(|h| !h.is_finished()));
                 }
                 Msg::TreeDiff(key, result) => {
                     if let Ok(td) = &result {
@@ -1992,6 +1999,18 @@ impl Engine {
     pub fn mark(&mut self, label: impl Into<String>) {
         self.timing.mark(label);
     }
+
+    pub(crate) fn hold_finishing_walk_for_scenario(&mut self) -> mpsc::Sender<()> {
+        let (release, held) = mpsc::channel();
+        self.finishing.push(Walker {
+            id: 0,
+            cancel: Arc::new(AtomicBool::new(false)),
+            handle: Some(thread::spawn(move || {
+                let _ = held.recv_timeout(Duration::from_secs(5));
+            })),
+        });
+        release
+    }
 }
 impl Drop for Engine {
     fn drop(&mut self) {
@@ -2049,6 +2068,28 @@ mod tests {
             e.app.repo_name,
             repo.path().file_name().unwrap().to_string_lossy()
         );
+    }
+
+    #[test]
+    fn opening_another_repository_cancels_the_active_walk_without_joining_it() {
+        let previous = fixture();
+        let repo = fixture();
+        let directory = OpenedDirectory::read(repo.path(), false).unwrap();
+        let mut engine = Engine::new(previous.path().into(), true, Instant::now());
+        let (release, held) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        engine.walker = Some(Walker {
+            id: 0,
+            cancel: cancel.clone(),
+            handle: Some(thread::spawn(move || {
+                let _ = held.recv_timeout(Duration::from_secs(5));
+            })),
+        });
+
+        engine = engine.open_directory(directory, Instant::now());
+        assert!(cancel.load(Ordering::Relaxed));
+        assert_eq!(engine.finishing.len(), 1);
+        release.send(()).expect("worker still waiting after switch");
     }
 
     #[test]

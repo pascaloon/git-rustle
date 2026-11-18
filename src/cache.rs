@@ -15,6 +15,7 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use gix::ObjectId;
 
@@ -61,22 +62,19 @@ pub fn read(path: &Path) -> io::Result<Cached> {
 }
 
 pub fn write(path: &Path, git_dir: &Path, fingerprint: u64, history: &History) -> io::Result<()> {
+    static NEXT_WRITE: AtomicU64 = AtomicU64::new(0);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     let bytes = serialize(git_dir, fingerprint, history);
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    fs::write(&tmp, &bytes)?;
-    match fs::rename(&tmp, path) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            // Windows refuses to rename over an open/existing file in some cases; replace explicitly.
-            let _ = fs::remove_file(path);
-            fs::rename(&tmp, path).inspect_err(|_| {
-                let _ = fs::remove_file(&tmp);
-            })
-        }
-    }
+    // Returning to a repository can start a new write while an old one finishes.
+    let sequence = NEXT_WRITE.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp{}-{sequence}", std::process::id()));
+    fs::write(&tmp, &bytes)
+        .and_then(|()| fs::rename(&tmp, path))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&tmp);
+        })
 }
 
 struct Writer(Vec<u8>);
@@ -389,6 +387,23 @@ mod tests {
         }
         h.complete = true;
         h
+    }
+
+    #[test]
+    fn concurrent_writers_can_replace_a_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.bin");
+        let history = sample();
+        write(&path, dir.path(), 1, &history).unwrap();
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| write(&path, dir.path(), 2, &history));
+            write(&path, dir.path(), 3, &history).unwrap();
+            first.join().unwrap().unwrap();
+        });
+        let cached = read(&path).unwrap();
+        assert!(matches!(cached.fingerprint, 2 | 3));
+        assert_eq!(cached.history.len(), history.len());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

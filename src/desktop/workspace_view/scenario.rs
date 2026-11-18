@@ -26,6 +26,7 @@ pub(super) struct State {
     content: Option<Bounds<Pixels>>,
     title: Option<Bounds<Pixels>>,
     group_pin_top: Option<Pixels>,
+    release_history_worker: Option<std::sync::mpsc::Sender<()>>,
 }
 
 impl Desktop {
@@ -35,6 +36,7 @@ impl Desktop {
             Some(
                 "workspace-landing"
                     | "workspace-switch"
+                    | "workspace-switch-busy"
                     | "workspace-manage"
                     | "workspace-expanded"
                     | "workspace-header-pin"
@@ -207,6 +209,13 @@ impl Desktop {
                     self.workspaces.scenario.requested.take(),
                     "workspace landing open",
                 );
+                if mode == "workspace-switch-busy" {
+                    self.workspaces.scenario.release_history_worker =
+                        Some(self.engine.hold_finishing_walk_for_scenario());
+                    self.workspaces.scenario.phase = 27;
+                    self.show_welcome(cx);
+                    return;
+                }
                 if mode == "workspace-manage" {
                     self.description.update(cx, |input, cx| {
                         input.set_value("Draft for first checkout", window, cx)
@@ -219,6 +228,23 @@ impl Desktop {
                 self.open_repository(pins[1].clone(), Open::Pinned, window, cx);
             }
             2 if second_selected && !expanded => {
+                if mode == "workspace-switch-busy" {
+                    Self::workspace_elapsed(
+                        self.workspaces.scenario.requested.take(),
+                        "workspace recent switch",
+                    );
+                    self.workspaces
+                        .scenario
+                        .release_history_worker
+                        .take()
+                        .unwrap()
+                        .send(())
+                        .expect(
+                            "recent repository must paint while the previous worker is still held",
+                        );
+                    self.workspace_scenario_finished();
+                    return;
+                }
                 Self::workspace_elapsed(
                     self.workspaces.scenario.requested.take(),
                     "workspace pin switch",
@@ -445,6 +471,18 @@ impl Desktop {
                 );
                 assert!(bounds.bottom() < window.viewport_size().height);
                 self.workspace_scenario_finished();
+            }
+            27 if home && recent_bounds.is_some() && !self.engine.recents_loading => {
+                let recent = self
+                    .engine
+                    .recents
+                    .iter()
+                    .find(|path| same(path, &pins[1]))
+                    .expect("second checkout in recents")
+                    .clone();
+                self.workspaces.scenario.phase = 2;
+                self.workspaces.scenario.requested = Some(Instant::now());
+                self.open_repository(recent, Open::Folder, window, cx);
             }
             _ => {}
         }
