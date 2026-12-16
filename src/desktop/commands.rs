@@ -380,6 +380,13 @@ impl Desktop {
     }
 
     pub(super) fn open_repository_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.repository_switch_busy() {
+            self.feedback(
+                "Wait for the current operation before switching repositories.",
+                cx,
+            );
+            return;
+        }
         self.open_palette(true, window, cx)
     }
 
@@ -775,13 +782,21 @@ impl Desktop {
                     }
                     9 => {
                         assert!(v.current_tab() == Tab::Branches && v.commands.is_none());
-                        if v.engine.app.branches.loading || v.engine.app.branches.visible.len() < 2
+                        // Installing activity reorders the list while preserving the
+                        // selected branch. Check row numbers only after that sort.
+                        let browser = &v.engine.app.branches;
+                        if browser.loading
+                            || browser.activity_cache.is_empty()
+                            || browser.visible.len() < 2
                         {
                             return;
                         }
                         "home"
                     }
-                    10 => "down",
+                    10 => {
+                        assert_eq!(v.engine.app.branches.selected, 0);
+                        "down"
+                    }
                     11 => {
                         assert_eq!(v.engine.app.branches.selected, 1);
                         "ctrl-1"
