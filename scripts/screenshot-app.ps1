@@ -9,12 +9,16 @@ param(
     [switch]$LegacyClaude,
     [switch]$ProjectRemotes,
     [switch]$RichHistory,
+    [switch]$CheckTitleBar,
     [switch]$LightTheme,
     [ValidateSet('dark','light')][string]$Theme = 'dark',
     [switch]$DisableDirectComposition
 )
 $ErrorActionPreference = 'Stop'
 if ($LightTheme) { $Theme = 'light' }
+if ($CheckTitleBar -and @($Scenarios | Where-Object { $_ -notin 'graph','landing' }).Count) {
+    throw 'Title bar checks support graph and landing only'
+}
 if ($RichHistory -and @($Scenarios | Where-Object { $_ -notin 'graph','commit-details','branches','settings' }).Count) {
     throw 'Rich history supports graph, commit-details, branches and settings only'
 }
@@ -284,10 +288,11 @@ try {
                 if ($deadline.Elapsed.TotalSeconds -ge $TimeoutSeconds) { throw "Timed out waiting for verified $scenario paint; see $log" }
                 Start-Sleep -Milliseconds 50
             } while ($true)
-            $result.capture = Save-BenchmarkNativeScreenshot -Process $process -OutputPath (Join-Path $directory 'screenshot.png') -CloseAfterCapture
+            $result.capture = Save-BenchmarkNativeScreenshot -Process $process -OutputPath (Join-Path $directory 'screenshot.png') -CloseAfterCapture -CheckTitleBar:$CheckTitleBar
             if (!$process.WaitForExit(10000)) { throw "Captured app did not close normally; see $log" }
             $result.exitCode = $process.ExitCode
             if ($result.exitCode -ne 0) { throw "Captured application exited with $($result.exitCode); see $log" }
+            if ($CheckTitleBar) { $result['titleBarVerified'] = $true }
             $after = Get-FixtureFingerprint $fixture
             $after | Set-Content -LiteralPath (Join-Path $directory 'fixture-after.json')
             # Compare parsed values: JSON hashtable key order is not significant.

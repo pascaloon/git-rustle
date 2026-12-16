@@ -18,6 +18,13 @@ a disposable repository, isolates app data and Git configuration, waits for
 the expected paint, and captures the window. It then checks the fixture’s
 files, HEAD, refs, status, and stashes.
 
+Use `-Scenarios graph,landing -CheckTitleBar` to check Windows title bar
+behavior after capture. The worker sends messages directly to the verified
+private window. It checks caption and toolbar hit areas, minimize, maximize,
+restore, double-click and close. The runner records `titleBarVerified` after a
+normal exit. This leaves the system pointer untouched and cannot verify a
+physical drag or snapping.
+
 For populated Project settings, pass `-Scenarios settings-project -ProjectRemotes`.
 This creates two local bare remotes inside the owned fixture directory; it does
 not contact a hosting service. Without the flag, Project covers the empty-remote

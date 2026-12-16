@@ -283,6 +283,7 @@ impl Desktop {
             .children(self.workspace_probe(scenario::Part::RepositoryTitle, false))
             .child(
                 div()
+                    .window_control_area(WindowControlArea::Drag)
                     .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .truncate()
@@ -388,6 +389,9 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Div {
         row()
+            // GPUI's focus listener prevents the native mouse-down default.
+            // Keep it below the title bar so Windows can move and manage the window.
+            .track_focus(&self.select_focus)
             .relative()
             .flex_1()
             .w_full()

@@ -3892,7 +3892,6 @@ impl Render for Desktop {
             return column()
                 .relative()
                 .size_full()
-                .track_focus(&self.select_focus)
                 .capture_key_down(cx.listener(|v, e, window, cx| {
                     v.workspace_group_key(e, window, cx);
                 }))
@@ -4154,7 +4153,6 @@ impl Render for Desktop {
         column()
             .relative()
             .size_full()
-            .track_focus(&self.select_focus)
             .capture_key_down(cx.listener(|v, e: &KeyDownEvent, window, cx| {
                 if v.workspace_group_key(e, window, cx) {
                     return;

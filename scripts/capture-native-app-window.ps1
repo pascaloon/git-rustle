@@ -146,7 +146,11 @@ public static class WindowCapture {
             limitations = 'Client pixels only; inspect the PNG. Excludes physical input, desktop composition, display scanout. Not a performance sample.'
         }
         $metadata | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $metadataPath -Encoding utf8
-        if ($request.closeAfterCapture) { [GitRustle.Bench.WindowCapture]::CloseApplication($window,$request.processId,$request.desktop) }
+        if ($request.checkTitleBar -and $request.closeAfterCapture) {
+            & "$PSScriptRoot/check-native-titlebar.ps1" -Window $window -Owner $request.processId -Desktop $request.desktop
+        } elseif ($request.closeAfterCapture) {
+            [GitRustle.Bench.WindowCapture]::CloseApplication($window,$request.processId,$request.desktop)
+        }
     } finally {
         if ($null -ne $graphics) { $graphics.Dispose() }
         if ($null -ne $bitmap) { $bitmap.Dispose() }

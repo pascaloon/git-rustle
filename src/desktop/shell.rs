@@ -144,10 +144,17 @@ impl Desktop {
                             column()
                                 .flex_1()
                                 .items_start()
-                                .child(self.repository_title(cx))
+                                .child(
+                                    row()
+                                        .w_full()
+                                        .gap_0()
+                                        .child(self.repository_title(cx))
+                                        .child(drag_region()),
+                                )
                                 .child(
                                     caption(short)
                                         .id("repository-path")
+                                        .window_control_area(WindowControlArea::Drag)
                                         .w_full()
                                         .truncate()
                                         .tooltip(move |w, cx| {

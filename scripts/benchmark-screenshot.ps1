@@ -8,9 +8,11 @@ function Save-BenchmarkNativeScreenshot {
         [Parameter(Mandatory)][GitRustle.Bench.NativeDesktopProcess]$Process,
         [Parameter(Mandatory)][string]$OutputPath,
         [ValidateRange(1,60)][int]$TimeoutSeconds = 15,
-        [switch]$CloseAfterCapture
+        [switch]$CloseAfterCapture,
+        [switch]$CheckTitleBar
     )
     $ErrorActionPreference = 'Stop'
+    if ($CheckTitleBar -and !$CloseAfterCapture) { throw 'The title bar check ends by closing the window. Specify -CloseAfterCapture.' }
     $OutputPath = [IO.Path]::GetFullPath($OutputPath)
     if ([IO.Path]::GetExtension($OutputPath) -ine '.png') { throw 'Screenshot output must be a PNG path' }
     $metadataPath = [IO.Path]::ChangeExtension($OutputPath, '.json')
@@ -27,6 +29,7 @@ function Save-BenchmarkNativeScreenshot {
         desktop = $Process.DesktopName; processId = $Process.Id
         processStartTimeUtcTicks = $startTicks; outputPath = $OutputPath
         closeAfterCapture = [bool]$CloseAfterCapture
+        checkTitleBar = [bool]$CheckTitleBar
     } | ConvertTo-Json | Set-Content -LiteralPath $requestPath -Encoding utf8
     $stdout = "$requestPath.stdout.log"
     $stderr = "$requestPath.stderr.log"
