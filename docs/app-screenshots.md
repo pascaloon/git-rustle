@@ -55,10 +55,11 @@ directory. Repeat with `-WindowSize 900x600`. The first view shows recent
 repositories and their pin controls. The second shows the second clone selected.
 At widths of 1200 logical pixels and above the sidebar is docked by default.
 At 900×600 the rail expands over the content on hover in the third view.
-Compare content position between the two repository views, and check Home,
-the active pin, header pin, checkout names, and footer.
+Compare content position between the two repository views. Check the active
+pin, header pin, checkout names and **Repositories** above **Open repository**
+in the sidebar footer.
 
-Use `workspace-resume` to see Home with an active, unpinned checkout. Check that
+Use `workspace-resume` to see **Repositories** with an active, unpinned checkout. Check that
 the checkout name distinguishes the two clones, the branch and changed-file
 count are legible, and Resume and Open repository fit together.
 `workspace-manage` continues through Resume and Changes. It checks that the

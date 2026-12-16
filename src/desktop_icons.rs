@@ -136,7 +136,9 @@ impl AssetSource for Assets {
             }
             "list" => "<path d='M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01'/>",
             "folder" => "<path d='M3 6h7l2 3h9v11H3zM3 6V4h7l2 2h8v3'/>",
-            "home" => "<path d='m3 10 9-7 9 7M5 9v12h14V9m-9 12v-7h4v7'/>",
+            "repositories" => {
+                "<rect x='3' y='3' width='7' height='7' rx='1.5'/><rect x='14' y='3' width='7' height='7' rx='1.5'/><rect x='3' y='14' width='7' height='7' rx='1.5'/><rect x='14' y='14' width='7' height='7' rx='1.5'/>"
+            }
             "pin" => "<path d='M16 3l5 5-3 1-2 4v4l-2 2-9-9 2-2h4l4-2zM9 15l-6 6'/>",
             "pinned" => {
                 "<path fill='black' d='M16 3l5 5-3 1-2 4v4l-2 2-9-9 2-2h4l4-2z'/><path d='m9 15-6 6'/>"

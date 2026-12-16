@@ -26,14 +26,15 @@ picker. **Ctrl+O** opens the picker directly.
 | F7 / Shift+F7 | Next / previous visible file in an unfiltered diff |
 | F3 / Shift+F3 | Next / previous diff search match |
 
-From Home, use **Resume** or Esc to return to your current checkout.
+From **Repositories**, use **Resume** or Esc to return to your current checkout.
 
 ## Pin repositories to your workspace
 
 The left sidebar shows your pinned checkouts as icons. Hover over the sidebar to
 see their names. The expanded sidebar overlays the current view.
 
-- Select the house icon to open the welcome page and recent repositories.
+- Select **Repositories** (the grid icon near the bottom of the sidebar) to
+  browse recent projects. **Open repository** opens the folder picker.
 - Click the pin beside a recent repository’s close icon. In an open repository,
   hover over its name to reveal the pin. Click a filled pin to unpin.
 - Select a sidebar icon to open its checkout. The expanded sidebar shows parent
@@ -58,7 +59,8 @@ to select more commits and expand their details. With exactly two selected,
 press Enter to compare them. **Compare with base…** shows what changed
 since the selected commit and the base branch last shared an ancestor.
 
-In **Diff**, pick a file in the tree. Drag to copy text from either side, or
+In **Diff**, pick a file in the tree on the right. Search results appear there
+too. Drag the divider to resize the list. Drag to copy text from either side, or
 double-click to select a line. Word wrap changes the display only. Switching
 tabs keeps your place. Opening another comparison replaces the current diff.
 See [syntax highlighting](syntax-highlighting.md) for supported formats and limits.

@@ -295,7 +295,7 @@ struct Desktop {
     pane_width: f32,
     resizing: bool,
     diff_sidebar: f32,
-    resizing_diff: bool,
+    diff_resize_offset: Option<f32>,
     viewport_rows: [usize; 4],
     scenario: Option<String>,
     scenario_started: bool,
@@ -1526,7 +1526,7 @@ impl Desktop {
             pane_width: 390.,
             resizing: false,
             diff_sidebar: 320.,
-            resizing_diff: false,
+            diff_resize_offset: None,
             viewport_rows: [0; 4],
             scenario: std::env::var("GIT_RUSTLE_SCENARIO").ok(),
             scenario_started: false,
@@ -3389,7 +3389,16 @@ impl Desktop {
             panel.child(self.files(cx)).into_any_element()
         }
     }
+    fn diff_available_width(&self, window: &Window) -> f32 {
+        // Exclude the workspace margin, split handle and border.
+        f32::from(window.viewport_size().width) - self.sidebar_width() - 6. - 5. - 1.
+    }
     fn diff(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // Keep the diff readable after a window resize or sidebar toggle.
+        let available = self.diff_available_width(window);
+        self.diff_sidebar = self
+            .diff_sidebar
+            .clamp(200., (available - 320.).clamp(200., 600.));
         self.prepare_diff_search(window, cx);
         let Mode::Diff(view) = &self.engine.app.mode else {
             return div().into_any_element();
@@ -3404,12 +3413,7 @@ impl Desktop {
             let single = view.current_change().is_some_and(|c| {
                 matches!(c.kind, diff::ChangeKind::Added | diff::ChangeKind::Deleted)
             });
-            let width = (f32::from(window.viewport_size().width)
-                - self.sidebar_width()
-                - self.diff_sidebar
-                - 12.) // workspace margin, split handle and border
-                / if single { 1. } else { 2. }
-                - 68.;
+            let width = (available - self.diff_sidebar) / if single { 1. } else { 2. } - 68.;
             let started = Instant::now();
             reflow =
                 self.wrap_layout
@@ -3524,140 +3528,171 @@ impl Desktop {
         )
         .track_scroll(self.diff_scroll.clone())
         .size_full();
-        column().flex_1().min_h_0().child(row().w_full().pr_3().flex_shrink_0()
-            .child(div().flex_1().min_w_0().child(self.diff_search_bar(cx)))
-            .child(self.ai_button("ai-diff-summary", "Summarize all files with AI", crate::ai::Task::Summary, cx)))
-            .child(row().relative().children(self.todo_probe(5))
+        let files = if self.diff_search_active() {
+            self.diff_search_results(cx)
+        } else {
+            column()
+                .w(px(self.diff_sidebar))
+                .flex_shrink_0()
+                .h_full()
+                .bg(rgb(palette().panel))
+                .child(self.files(cx))
+                .into_any_element()
+        };
+        let divider = div()
+            .id("diff-divider")
+            .w(px(5.))
+            .h_full()
+            .cursor_col_resize()
+            .bg(rgb(palette().panel))
+            .hover(|s| s.bg(rgb(palette().selected_hover)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|v, event: &MouseDownEvent, window, _| {
+                    v.diff_resize_offset = Some(
+                        f32::from(window.viewport_size().width - event.position.x) - v.diff_sidebar,
+                    );
+                }),
+            );
+        let content = column()
             .flex_1()
-            .min_h_0()
-            .items_start()
-            .gap_0()
-            .child(if self.diff_search_active() {
-                self.diff_search_results(cx)
-            } else {
-                column()
-                    .w(px(self.diff_sidebar))
+            .min_w_0()
+            .h_full()
+            .border_r_1()
+            .border_color(rgb(palette().inspector_line))
+            .child(
+                row()
+                    .px_3()
+                    .min_h(px(44.))
+                    .border_t_1()
+                    .border_b_1()
+                    .border_color(rgb(palette().inspector_line))
+                    .when_some(view.current_change(), |s, change| {
+                        let (glyph, tone) = change_icon(Some(change.kind));
+                        s.child(icon(glyph).text_color(rgb(tone)))
+                    })
                     .flex_shrink_0()
-                    .h_full()
-                    .bg(rgb(palette().panel))
-                    .child(self.files(cx)).into_any_element()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(24.))
+                            .child(self.diff_path.clone()),
+                    )
+                    .when_some(view.diff.as_ref(), |s, d| {
+                        s.child(diff_stats(d.added, d.removed))
+                    })
+                    .when_some(view.current_change(), |s, change| {
+                        s.child(self.tools_diff_button(change, cx))
+                    })
+                    .child(self.button("word-wrap", "", Action::Wrap, cx)),
+            )
+            .children(self.tools_notice())
+            .children(self.diff_search_selection())
+            .when(n > 0 && !single_sided, |s| {
+                s.child(
+                    row()
+                        .gap_0()
+                        .flex_shrink_0()
+                        .h(px(26.))
+                        .bg(rgb(palette().panel))
+                        .child(caption("Before").pl_3().flex_1())
+                        .child(caption("After").pl_3().flex_1()),
+                )
+            })
+            .when(n == 0, |s| {
+                s.child(
+                    caption(if !view.changes.loaded {
+                        "Loading files…"
+                    } else if view.changes.error.is_some() {
+                        "Unable to load files"
+                    } else if view.current.is_none() {
+                        "No changed files"
+                    } else if view.diff.is_none() {
+                        "Loading diff…"
+                    } else {
+                        "No text changes"
+                    })
+                    .p_4(),
+                )
             })
             .child(
-                div()
-                    .id("diff-divider")
-                    .w(px(5.))
-                    .h_full()
-                    .cursor_col_resize()
-                    .bg(rgb(palette().panel))
-                    .hover(|s| s.bg(rgb(palette().selected_hover)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|v, _, _, _| v.resizing_diff = true),
-                    ),
+                self.scroll_region(
+                    2,
+                    div()
+                        .size_full()
+                        .relative()
+                        .child(
+                            canvas(
+                                move |bounds, _, _| {
+                                    geometry.bounds.set(bounds);
+                                    geometry.configure(
+                                        bounds.size.width,
+                                        px(line_width),
+                                        single_sided,
+                                    );
+                                },
+                                move |bounds, _, window, _| {
+                                    // Capture before the vertical list can reinterpret an
+                                    // X-only (or Shift+wheel) gesture as vertical scrolling.
+                                    window.on_mouse_event(
+                                        move |event: &ScrollWheelEvent, phase, window, cx| {
+                                            if phase != DispatchPhase::Capture
+                                                || !bounds.contains(&event.position)
+                                            {
+                                                return;
+                                            }
+                                            let delta = event.delta.pixel_delta(px(24.));
+                                            let dx = if event.modifiers.shift && delta.x == px(0.) {
+                                                delta.y
+                                            } else {
+                                                delta.x
+                                            };
+                                            if dx != px(0.) {
+                                                horizontal.set_x(horizontal.x.get() + dx);
+                                                window.refresh();
+                                                cx.stop_propagation();
+                                            }
+                                        },
+                                    );
+                                },
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
+                        .child(list),
+                    Scrollbar::new(&self.diff_horizontal),
+                    cx,
+                ),
+            );
+        column()
+            .flex_1()
+            .min_h_0()
+            .child(
+                row()
+                    .w_full()
+                    .pr_3()
+                    .flex_shrink_0()
+                    .child(div().flex_1().min_w_0().child(self.diff_search_bar(cx)))
+                    .child(self.ai_button(
+                        "ai-diff-summary",
+                        "Summarize all files with AI",
+                        crate::ai::Task::Summary,
+                        cx,
+                    )),
             )
             .child(
-                column()
+                row()
+                    .relative()
+                    .children(self.todo_probe(5))
                     .flex_1()
-                    .h_full()
-                    .border_l_1()
-                    .border_color(rgb(palette().inspector_line))
-                    .child(
-                        row()
-                            .px_3()
-                            .min_h(px(44.))
-                            .border_t_1()
-                            .border_b_1()
-                            .border_color(rgb(palette().inspector_line))
-                            .when_some(view.current_change(), |s, change| {
-                                let (glyph, tone) = change_icon(Some(change.kind));
-                                s.child(icon(glyph).text_color(rgb(tone)))
-                            })
-                            .flex_shrink_0()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h(px(24.))
-                                    .child(self.diff_path.clone()),
-                            )
-                            .when_some(view.diff.as_ref(), |s,d|s.child(diff_stats(d.added,d.removed)))
-                            .when_some(view.current_change(), |s, change| {
-                                s.child(self.tools_diff_button(change, cx))
-                            })
-                            .child(self.button("word-wrap", "", Action::Wrap, cx)),
-                    )
-                    .children(self.tools_notice())
-                    .children(self.diff_search_selection())
-                    .when(n > 0 && !single_sided, |s| {
-                        s.child(
-                            row()
-                                .gap_0()
-                                .flex_shrink_0()
-                                .h(px(26.))
-                                .bg(rgb(palette().panel))
-                                .child(caption("Before").pl_3().flex_1())
-                                .child(caption("After").pl_3().flex_1()),
-                        )
-                    })
-                    .when(n == 0, |s| {
-                        s.child(caption(if !view.changes.loaded {
-                            "Loading files…"
-                        } else if view.changes.error.is_some() {
-                            "Unable to load files"
-                        } else if view.current.is_none() {
-                            "No changed files"
-                        } else if view.diff.is_none() {
-                            "Loading diff…"
-                        } else {
-                            "No text changes"
-                        }).p_4())
-                    })
-                    .child(
-                        self.scroll_region(
-                            2,
-                            div()
-                                .size_full()
-                                .relative()
-                                .child(
-                                    canvas(
-                                        move |bounds, _, _| {
-                                            geometry.bounds.set(bounds);
-                                            geometry.configure(
-                                                bounds.size.width,
-                                                px(line_width),
-                                                single_sided,
-                                            );
-                                        },
-                                        move |bounds, _, window, _| {
-                                            // Capture before the vertical list can reinterpret an
-                                            // X-only (or Shift+wheel) gesture as vertical scrolling.
-                                            window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
-                                                if phase != DispatchPhase::Capture || !bounds.contains(&event.position) {
-                                                    return;
-                                                }
-                                                let delta = event.delta.pixel_delta(px(24.));
-                                                let dx = if event.modifiers.shift && delta.x == px(0.) {
-                                                    delta.y
-                                                } else {
-                                                    delta.x
-                                                };
-                                                if dx != px(0.) {
-                                                    horizontal.set_x(horizontal.x.get() + dx);
-                                                    window.refresh();
-                                                    cx.stop_propagation();
-                                                }
-                                            });
-                                        },
-                                    )
-                                    .absolute()
-                                    .size_full(),
-                                )
-                                .child(list),
-                            Scrollbar::new(&self.diff_horizontal),
-                            cx,
-                        ),
-                    ),
-            ))
+                    .min_h_0()
+                    .items_start()
+                    .gap_0()
+                    .child(content)
+                    .child(divider)
+                    .child(files),
+            )
             .into_any_element()
     }
     fn branches(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -4348,10 +4383,11 @@ impl Render for Desktop {
                     );
                     cx.notify();
                 }
-                if v.resizing_diff && e.pressed_button == Some(MouseButton::Left) {
-                    let width = f32::from(window.viewport_size().width) - v.sidebar_width() - 6.;
-                    v.diff_sidebar = (f32::from(e.position.x) - v.sidebar_width())
-                        .clamp(200., (width - 250.).clamp(200., 600.));
+                if let Some(offset) = v.diff_resize_offset
+                    && e.pressed_button == Some(MouseButton::Left)
+                {
+                    v.diff_sidebar =
+                        f32::from(window.viewport_size().width - e.position.x) - offset;
                     cx.notify();
                 }
                 if v.resizing && e.pressed_button == Some(MouseButton::Left) {
@@ -4365,7 +4401,7 @@ impl Render for Desktop {
                 cx.listener(|v, _, _, _| {
                     v.resizing_graph = false;
                     v.resizing = false;
-                    v.resizing_diff = false;
+                    v.diff_resize_offset = None;
                     v.selection.borrow_mut().dragging = false;
                 }),
             )
@@ -4375,7 +4411,7 @@ impl Render for Desktop {
                     v.selection.borrow_mut().dragging = false;
                     v.resizing_graph = false;
                     v.resizing = false;
-                    v.resizing_diff = false;
+                    v.diff_resize_offset = None;
                 }),
             )
             .bg(shell::backdrop())

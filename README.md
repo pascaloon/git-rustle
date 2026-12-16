@@ -24,7 +24,8 @@ opens that repository automatically.
 
 - **Get around.** Press Ctrl+K to search available commands, Ctrl+P to switch
   between recent and pinned repositories, or Ctrl+O to open another folder.
-  Home keeps your current checkout available through **Resume**.
+  Choose **Repositories** near the bottom of the sidebar to browse projects.
+  **Resume** returns to your current checkout.
 - **Explore history.** Select a commit to read its message and see which files
   changed. Use the arrow keys and Enter to open a diff. Ctrl+click a second
   commit to compare the pair.

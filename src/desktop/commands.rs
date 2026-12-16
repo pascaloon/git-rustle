@@ -305,13 +305,15 @@ impl Desktop {
                 "Launch Windows Terminal here",
                 "",
             ));
-            items.push(Item::new(
+            let mut repositories = Item::new(
                 Home,
-                "home",
-                "Home",
-                "Browse recent repositories",
+                "repositories",
+                "Repositories",
+                "Browse recent and pinned repositories",
                 "",
-            ));
+            );
+            repositories.keywords.push_str(" home");
+            items.push(repositories);
         }
         if !self.repository_switch_busy() {
             items.push(Item::new(
@@ -755,6 +757,14 @@ impl Desktop {
                             return;
                         }
                         assert_eq!(d.current, Some(1));
+                        let content = v.diff_horizontal.bounds.get();
+                        assert!((content.left() - px(v.sidebar_width())).abs() <= px(1.));
+                        assert!(
+                            (content.size.width
+                                - px(v.diff_available_width(window) - v.diff_sidebar))
+                            .abs()
+                                <= px(1.)
+                        );
                         "escape"
                     }
                     5 => {

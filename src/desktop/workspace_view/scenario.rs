@@ -8,7 +8,8 @@ pub(super) enum Part {
     Changes,
     Content,
     Sidebar,
-    Home,
+    Repositories,
+    OpenFolder,
     Pin(usize),
     Subject,
     RepositoryTitle,
@@ -101,16 +102,24 @@ impl Desktop {
         let mode = self.scenario.as_deref().unwrap();
         let phase = self.workspaces.scenario.phase;
         let paints = self.workspaces.scenario.paints.borrow();
-        let (Some(&(rail, expanded)), Some(&(content, _)), Some(&(_, home))) = (
+        let (Some(&(rail, expanded)), Some(&(content, _)), Some(&(repos, home)), Some(&(open, _))) = (
             paints.get(&Part::Sidebar),
             paints.get(&Part::Content),
-            paints.get(&Part::Home),
+            paints.get(&Part::Repositories),
+            paints.get(&Part::OpenFolder),
         ) else {
             return;
         };
         if expanded != self.workspaces.expanded {
             return;
         }
+        assert!(
+            repos.top() >= rail.bottom() - px(130.)
+                && repos.bottom() <= open.top()
+                && open.bottom() <= rail.bottom()
+                && repos.size.height >= px(30.),
+            "Repositories should be in the sidebar footer above Open repository"
+        );
         assert!(
             (f32::from(rail.size.width)
                 - if expanded && !self.workspaces.docked {
@@ -191,7 +200,7 @@ impl Desktop {
                 .map(|(bounds, _)| *bounds)
         };
         let (home_focus, pin_focus, unpin_focus) = (
-            focused(SidebarControl::Home),
+            focused(SidebarControl::Repositories),
             focused(SidebarControl::Open(1)),
             focused(SidebarControl::Unpin(1)),
         );

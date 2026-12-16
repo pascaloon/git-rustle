@@ -24,7 +24,7 @@ pub(super) enum Open {
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 enum SidebarControl {
-    Home,
+    Repositories,
     Open(usize),
     Unpin(usize),
     Move(usize),
@@ -35,7 +35,7 @@ enum SidebarControl {
 impl SidebarControl {
     fn id(self) -> ElementId {
         match self {
-            Self::Home => "workspace-home".into(),
+            Self::Repositories => "workspace-repositories".into(),
             Self::Open(index) => ("workspace-open-pin", index).into(),
             Self::Unpin(index) => ("workspace-unpin", index).into(),
             Self::Move(index) => ("workspace-move", index).into(),
@@ -478,38 +478,10 @@ impl Desktop {
                 }
             }))
             .children(self.workspace_probe(scenario::Part::Sidebar, self.workspaces.expanded))
-            .child(
-                row()
-                    .relative()
-                    .gap_0()
-                    .flex_shrink_0()
-                    .child(
-                        self.sidebar_control(SidebarControl::Home, welcome, true, window, cx)
-                            .child(workspace_item(
-                                icon("home").size(px(17.)).text_color(rgb(colors.accent)),
-                                expanded.then(|| ("Home".into(), None)),
-                            ))
-                            .tooltip(|window, cx| {
-                                gpui_component::tooltip::Tooltip::new(
-                                    "Home and recent repositories",
-                                )
-                                .build(window, cx)
-                            })
-                            .on_click(cx.listener(|v, _, _, cx| v.show_welcome(cx))),
-                    )
-                    .children(self.workspace_probe(scenario::Part::Home, welcome)),
-            )
             .when(!self.engine.landing(), |rail| {
                 rail.child(self.navigation(expanded, cx))
+                    .child(workspace_separator())
             })
-            .child(
-                div()
-                    .h(px(1.))
-                    .mx_2()
-                    .my_1()
-                    .flex_shrink_0()
-                    .bg(rgb(colors.line)),
-            )
             .child(
                 row()
                     .h(px(30.))
@@ -612,9 +584,49 @@ impl Desktop {
                         },
                     ),
             )
+            .child(workspace_separator())
+            .child(
+                row()
+                    .relative()
+                    .gap_0()
+                    .flex_shrink_0()
+                    .child(
+                        self.sidebar_control(
+                            SidebarControl::Repositories,
+                            welcome,
+                            true,
+                            window,
+                            cx,
+                        )
+                        .h(px(35.))
+                        .gap_0()
+                        .rounded_lg()
+                        .when(welcome, |s| s.font_weight(FontWeight::SEMIBOLD))
+                        .child(
+                            row().w(px(40.)).justify_center().child(
+                                icon("repositories")
+                                    .size(px(17.))
+                                    .text_color(rgb(colors.accent)),
+                            ),
+                        )
+                        .when(expanded, |s| {
+                            s.child(div().ml(px(1.)).child("Repositories"))
+                        })
+                        .tooltip(|window, cx| {
+                            gpui_component::tooltip::Tooltip::new(
+                                "Browse recent and pinned repositories",
+                            )
+                            .build(window, cx)
+                        })
+                        .on_click(cx.listener(|v, _, _, cx| v.show_welcome(cx))),
+                    )
+                    .children(self.workspace_probe(scenario::Part::Repositories, welcome)),
+            )
             .child(
                 row()
                     .id("open-workspace")
+                    .relative()
+                    .children(self.workspace_probe(scenario::Part::OpenFolder, false))
                     .h(px(35.))
                     .gap_0()
                     .flex_shrink_0()
@@ -793,6 +805,15 @@ impl Desktop {
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             })
     }
+}
+
+fn workspace_separator() -> Div {
+    div()
+        .h(px(1.))
+        .mx_2()
+        .my_1()
+        .flex_shrink_0()
+        .bg(rgb(palette().line))
 }
 
 fn workspace_item(glyph: impl IntoElement, label: Option<(String, Option<String>)>) -> Div {
