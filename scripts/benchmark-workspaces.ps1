@@ -6,7 +6,7 @@ param(
     [ValidateRange(1,100)][int]$Samples = 15,
     [ValidateRange(10,120)][int]$TimeoutSeconds = 30,
     [ValidateSet('1440x900','900x600')][string]$WindowSize = '1440x900',
-    [ValidateSet('black','dark','light')][string]$Theme = 'black',
+    [ValidateSet('dark','light')][string]$Theme = 'dark',
     [switch]$DisableDirectComposition,
     [switch]$Screenshots
 )

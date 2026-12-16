@@ -8,12 +8,16 @@ param(
     [ValidateSet('1440x900','900x600')][string]$WindowSize = '1440x900',
     [switch]$LegacyClaude,
     [switch]$ProjectRemotes,
+    [switch]$RichHistory,
     [switch]$LightTheme,
-    [ValidateSet('black','dark','light')][string]$Theme = 'black',
+    [ValidateSet('dark','light')][string]$Theme = 'dark',
     [switch]$DisableDirectComposition
 )
 $ErrorActionPreference = 'Stop'
 if ($LightTheme) { $Theme = 'light' }
+if ($RichHistory -and @($Scenarios | Where-Object { $_ -notin 'graph','commit-details','branches','settings' }).Count) {
+    throw 'Rich history supports graph, commit-details, branches and settings only'
+}
 if ($LegacyClaude -and $AiProvider -ne 'Claude') { throw 'LegacyClaude requires the Claude fixture provider' }
 if(@($Scenarios|Where-Object{$_-in@('branches-hierarchy','cleanup-review')}).Count){
     if(@($Scenarios|Where-Object{$_-notin@('branches-hierarchy','cleanup-review')}).Count){throw 'Capture branch cleanup views separately'}
@@ -85,7 +89,7 @@ try {
     $env:GIT_TERMINAL_PROMPT = '0'
     foreach ($scenario in $Scenarios) {
         $directory = Join-Path $OutputDirectory $scenario
-        $fixture = Join-Path $directory 'fixture'
+        $fixture = Join-Path $directory $(if ($RichHistory) { 'atlas' } else { 'fixture' })
         New-Item -ItemType Directory -Path $fixture -Force | Out-Null
         $env:LOCALAPPDATA = Join-Path $directory 'appdata'
         $env:APPDATA = Join-Path $directory 'roaming'
@@ -181,10 +185,69 @@ try {
                 if ($LASTEXITCODE -ne 1) { throw 'Expected a disposable merge/rebase/pull conflict' }
             }
         }
+        if ($RichHistory) {
+            # Exercise real graph lanes, overlapping branch names, authors and merge commits.
+            $people = 'Ana Rivera','Finn Ellis','Maya Chen','Noah Kim','Lena Patel'
+            $history = @(
+                'main|0|Prepare the first map tiles',
+                'main|2|Read route data from disk',
+                'search|1|Index nearby trails',
+                'main|3|Draw paths above the terrain',
+                'search|1|Match place names with accents',
+                'main|2|Refine the distance scale',
+                'main|0|Merge trail search|search',
+                'main|3|Publish the offline guide',
+                'layers|4|Group map layers by type',
+                'main|2|Remember the last viewport',
+                'layers|4|Add terrain overlays',
+                'main|0|Update walking directions',
+                'export|1|Write GeoJSON files',
+                'layers|4|Persist layer visibility',
+                'main|2|Merge terrain layers|layers',
+                'export|1|Include waypoint names',
+                'main|0|Use local time for saved routes',
+                'main|3|Merge route export|export',
+                'main|2|Cache elevation profiles',
+                'compass|4|Align the compass with true north',
+                'main|0|Keep labels clear of map edges',
+                'compass|4|Smooth heading changes',
+                'main|2|Scale markers at high zoom'
+            )
+            $i = 0
+            $seen = @{main=$true}
+            foreach ($entry in $history) {
+                $branch,$person,$subject,$merge = $entry.Split('|')
+                $argsForSwitch = @('switch')
+                if (!$seen[$branch]) { $argsForSwitch += '-c'; $seen[$branch] = $true }
+                Invoke-FixtureGit $fixture ($argsForSwitch + $branch) | Out-Null
+                $env:GIT_AUTHOR_DATE = $env:GIT_COMMITTER_DATE = [DateTime]::UtcNow.AddMinutes(-15 * ($history.Count - $i++)).ToString('o')
+                $identity = @('-c',"user.name=$($people[[int]$person])",'-c',"user.email=author$person@example.invalid")
+                if ($merge) {
+                    Invoke-FixtureGit $fixture ($identity + @('merge','--no-ff',$merge,'-m',$subject)) | Out-Null
+                } else {
+                    [IO.File]::AppendAllText((Join-Path $fixture "$branch.rs"),"// $subject`n")
+                    Invoke-FixtureGit $fixture @('add',"$branch.rs") | Out-Null
+                    Invoke-FixtureGit $fixture ($identity + @('commit','-m',$subject)) | Out-Null
+                }
+            }
+            Invoke-FixtureGit $fixture @('tag','v1.2.0','HEAD~3') | Out-Null
+            Invoke-FixtureGit $fixture @('update-ref','refs/remotes/origin/main','HEAD~1') | Out-Null
+            [IO.File]::AppendAllText((Join-Path $fixture 'main.rs'),"fn main() {}`n")
+            [IO.File]::WriteAllText((Join-Path $fixture 'palette.json'),"{}`n")
+        }
         $before = Get-FixtureFingerprint $fixture
         $settingsDir = Join-Path $env:LOCALAPPDATA 'git-rustle'
         New-Item -ItemType Directory -Path $settingsDir -Force | Out-Null
-        @{ theme = $(if ($scenario -eq 'theme-toggle') { 'black' } else { $Theme }) } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $settingsDir 'appearance.json')
+        @{ theme = $(if ($scenario -eq 'theme-toggle') { 'dark' } else { $Theme }) } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $settingsDir 'appearance.json')
+        if ($RichHistory) {
+            $pins = @($fixture)
+            foreach ($name in 'waypoint','field-notes','trailhead') {
+                $path = Join-Path $directory $name
+                Invoke-FixtureGit $fixture @('init','-b','main',$path) | Out-Null
+                $pins += $path
+            }
+            @{ repositories=$pins } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $settingsDir 'workspaces.json')
+        }
         if ($scenario -eq 'theme-toggle') { [IO.File]::WriteAllText((Join-Path $settingsDir 'appearance.fixture'),'disposable appearance scenario') }
         if ($scenario -eq 'landing') {
             # Git walks parent directories; an empty folder under target is still

@@ -584,12 +584,27 @@ pub(super) fn avatar(image: Option<&Arc<Image>>, name: &str, size: f32) -> Div {
                 .object_fit(ObjectFit::Cover),
         )
     } else {
+        // Give repeated authors a stable visual cue, even when profile images
+        // are unavailable. Use theme status colors that work in both modes.
+        let p = palette();
+        let colors = [
+            p.remote_text,
+            p.added,
+            p.accent,
+            p.removed,
+            p.warning,
+            p.colors[2],
+        ];
+        let key = name.bytes().fold(0u8, |key, b| key.rotate_left(3) ^ b);
+        let tint = colors[key as usize % colors.len()];
         frame
             .flex()
             .items_center()
             .justify_center()
-            .text_color(rgb(palette().accent_hover))
-            .text_size(px(size * 0.43))
+            .bg(rgba((tint << 8) | 0x20))
+            .text_color(rgb(tint))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(size * 0.47))
             .child(
                 name.chars()
                     .next()
@@ -1543,7 +1558,7 @@ impl Desktop {
             .children(people.iter().enumerate().map(|(i, p)| {
                 row()
                     .rounded_md()
-                    .bg(rgb(palette().control))
+                    .bg(rgb(palette().panel))
                     .px_2()
                     .py_1()
                     .child(avatar(None, &p.name, 24.))
@@ -1599,6 +1614,7 @@ impl Desktop {
         let choices = c.remotes.clone();
         let selected = c.remote.as_ref().map(|r| r.name.clone());
         let remote_select = Button::new("request-project")
+            .small()
             .ghost()
             .label(
                 c.remote
@@ -1633,7 +1649,8 @@ impl Desktop {
             });
         let mut editor = column()
             .flex_1()
-            .gap_3()
+            .min_w_0()
+            .gap_2()
             .child(caption("Title"))
             .child(themed_input(&c.title).disabled(locked))
             .child(
@@ -1644,29 +1661,34 @@ impl Desktop {
                         "Description",
                         "Markdown supports headings, lists, links, code blocks and task lists.",
                     ))
-                    .child(row().gap_1().children(
-                        [(false, "Write"), (true, "Preview")].into_iter().map(
-                            |(preview, title)| {
-                                Button::new(if preview {
-                                    "request-preview"
-                                } else {
-                                    "request-write"
-                                })
-                                .small()
-                                .ghost()
-                                .selected(c.preview == preview)
-                                .label(title)
-                                .on_click(cx.listener(
-                                    move |v, _, _, cx| {
-                                        if let Some(c) = &mut v.composer {
-                                            c.preview = preview;
-                                            cx.notify();
-                                        }
-                                    },
-                                ))
-                            },
-                        ),
-                    )),
+                    .child(
+                        row()
+                            .gap_1()
+                            .rounded_lg()
+                            .p(px(2.))
+                            .bg(rgb(palette().panel))
+                            .children([(false, "Write"), (true, "Preview")].into_iter().map(
+                                |(preview, title)| {
+                                    Button::new(if preview {
+                                        "request-preview"
+                                    } else {
+                                        "request-write"
+                                    })
+                                    .small()
+                                    .ghost()
+                                    .selected(c.preview == preview)
+                                    .label(title)
+                                    .on_click(cx.listener(
+                                        move |v, _, _, cx| {
+                                            if let Some(c) = &mut v.composer {
+                                                c.preview = preview;
+                                                cx.notify();
+                                            }
+                                        },
+                                    ))
+                                },
+                            )),
+                    ),
             );
         editor = if c.preview {
             editor.child(
@@ -1677,7 +1699,7 @@ impl Desktop {
                     .rounded_md()
                     .border_1()
                     .border_color(rgb(palette().line))
-                    .bg(rgb(palette().panel))
+                    .bg(rgb(palette().surface))
                     .child(
                         TextView::markdown("request-markdown", c.body.read(cx).value(), window, cx)
                             .w_full()
@@ -1689,27 +1711,142 @@ impl Desktop {
         } else {
             editor.child(themed_input(&c.body).h(px(300.)).disabled(locked))
         };
-        let form = column().gap_5().w_full().max_w(px(1080.))
-            .child(row().justify_between()
-                .child(row().child(icon("branch").text_color(rgb(palette().accent))).child(div().text_size(px(26.)).child(format!("New {label}"))))
-                .child(Button::new("close-request").ghost().icon(gpui_component::Icon::default().path("rustle/close")).tooltip("Close request tab").disabled(c.sending)
-                    .on_click(cx.listener(|v, _, _, cx| { v.composer = None; cx.notify(); }))))
-            .child(row().child(icon("cloud").text_color(rgb(palette().muted))).child(remote_select).child(div().flex_1()).child(Button::new("refresh-request-branches").ghost().small().icon(gpui_component::Icon::default().path("rustle/refresh")).tooltip("Refresh local and fetched branches").disabled(locked || c.branches_loading).on_click(cx.listener(|v,_,window,cx|v.refresh_request_branches(false,window,cx)))))
-            .child(row().items_start().gap_4()
-                .child(column().flex_1().min_w_0().gap_2().child(field_label("source-branch-help", "Source branch", "Local and fetched branches for this project. Push the source before creating a request.")).child(div().relative().w_full().child(themed_select(&c.source).w_full().placeholder("Search source branches…").disabled(locked || c.branches_loading)).children(self.request_branch_probe("source"))))
-                .child(div().pt_6().text_color(rgb(palette().accent)).child("→"))
-                .child(column().flex_1().min_w_0().gap_2().child(field_label("target-branch-help", "Target branch", "Closest base first. Changing the source selects the first target.")).child(div().relative().w_full().child(themed_select(&c.target).w_full().placeholder("Search target branches…").disabled(locked || c.branches_loading)).children(self.request_branch_probe("target")))))
-
-            .when(c.branches_loading, |s| s.child(caption("Finding branch bases…")))
-            .when(c.branch_choices.incomplete, |s| s.child(caption("Incomplete branch history")))
-            .child(div().h(px(1.)).bg(rgb(palette().line)))
-            .child(row().items_start().gap_6().child(editor).child(column().w(px(260.)).flex_shrink_0().gap_5()
-                .child(self.people_field(false, cx)).child(self.people_field(true, cx))
-                .when(!c.loading && !locked, |s| s.child(row().justify_end().child(Button::new("retry-members").ghost().small().icon(gpui_component::Icon::default().path("rustle/refresh")).tooltip("Refresh project members")
-                    .on_click(cx.listener(|v, _, window, cx| { let remote = v.composer.as_ref().and_then(|c| c.remote.clone()); v.load_request(remote, true, window, cx); })))))))
+        let header = row()
+            .justify_between()
+            .child(
+                row()
+                    .child(icon("branch").text_color(rgb(palette().accent)))
+                    .child(
+                        div()
+                            .text_size(px(19.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("New {label}")),
+                    ),
+            )
+            .child(
+                Button::new("close-request")
+                    .ghost()
+                    .icon(gpui_component::Icon::default().path("rustle/close"))
+                    .tooltip("Close request tab")
+                    .disabled(c.sending)
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        v.composer = None;
+                        cx.notify();
+                    })),
+            );
+        let card = || {
+            column()
+                .bg(rgb(palette().surface))
+                .border_1()
+                .border_color(rgb(palette().inspector_line))
+                .rounded(px(10.))
+                .p_4()
+        };
+        let branch_picker = |source| {
+            let (id, title, help, state, placeholder, probe) = if source {
+                (
+                    "source-branch-help",
+                    "Source branch",
+                    "Local and fetched branches for this project. Push the source before creating a request.",
+                    &c.source,
+                    "Search source branches…",
+                    "source",
+                )
+            } else {
+                (
+                    "target-branch-help",
+                    "Target branch",
+                    "Closest base first. Changing the source selects the first target.",
+                    &c.target,
+                    "Search target branches…",
+                    "target",
+                )
+            };
+            column()
+                .flex_1()
+                .min_w_0()
+                .gap_2()
+                .child(field_label(id, title, help))
+                .child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .child(
+                            themed_select(state)
+                                .w_full()
+                                .placeholder(placeholder)
+                                .disabled(locked || c.branches_loading),
+                        )
+                        .children(self.request_branch_probe(probe)),
+                )
+        };
+        let branch_pair = card()
+            .gap_2()
+            .child(
+                row()
+                    .child(icon("cloud").text_color(rgb(palette().remote_text)))
+                    .child(remote_select)
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("refresh-request-branches")
+                            .ghost()
+                            .small()
+                            .icon(gpui_component::Icon::default().path("rustle/refresh"))
+                            .tooltip("Refresh local and fetched branches")
+                            .disabled(locked || c.branches_loading)
+                            .on_click(cx.listener(|v, _, window, cx| {
+                                v.refresh_request_branches(false, window, cx)
+                            })),
+                    ),
+            )
+            .child(
+                row()
+                    .items_start()
+                    .gap_4()
+                    .child(branch_picker(true))
+                    .child(
+                        div()
+                            .pt(px(34.))
+                            .child(icon("next").text_color(rgb(palette().muted))),
+                    )
+                    .child(branch_picker(false)),
+            )
+            .when(c.branches_loading, |s| {
+                s.child(caption("Finding branch bases…"))
+            })
+            .when(c.branch_choices.incomplete, |s| {
+                s.child(caption("Incomplete branch history").text_color(rgb(palette().warning)))
+            });
+        let members = card()
+            .w(px(252.))
+            .flex_shrink_0()
+            .gap_4()
+            .child(self.people_field(false, cx))
+            .child(self.people_field(true, cx))
             .when(c.loading, |s| s.child(caption("Loading project members…")))
-
-            ;
+            .when(!c.loading && !locked, |s| {
+                s.child(
+                    row().justify_end().child(
+                        Button::new("retry-members")
+                            .ghost()
+                            .small()
+                            .icon(gpui_component::Icon::default().path("rustle/refresh"))
+                            .tooltip("Refresh project members")
+                            .on_click(cx.listener(|v, _, window, cx| {
+                                let remote = v.composer.as_ref().and_then(|c| c.remote.clone());
+                                v.load_request(remote, true, window, cx);
+                            })),
+                    ),
+                )
+            });
+        let form = column()
+            .gap_4()
+            .w_full()
+            .max_w(px(1080.))
+            .flex_shrink_0()
+            .child(header)
+            .child(branch_pair)
+            .child(row().items_start().gap_5().child(editor).child(members));
         let actions = row()
             .w_full()
             .max_w(px(1080.))
@@ -1752,14 +1889,14 @@ impl Desktop {
                     .id("request-scroll")
                     .flex_1()
                     .overflow_y_scroll()
-                    .p_6()
+                    .p_5()
                     .items_center()
                     .child(form),
             )
             .child(
                 column()
                     .flex_shrink_0()
-                    .px_6()
+                    .px_5()
                     .items_center()
                     .border_t_1()
                     .border_color(rgb(palette().line))

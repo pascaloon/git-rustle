@@ -22,10 +22,10 @@ impl Desktop {
             .w(px(440.))
             .p_4()
             .gap_3()
-            .bg(rgb(palette().panel))
+            .bg(rgb(palette().surface))
             .border_1()
             .border_color(rgb(palette().line))
-            .rounded_lg()
+            .rounded_xl()
             .shadow_lg()
             .occlude()
             .on_mouse_down_out(cx.listener(Self::dismiss_status_panel_outside))
@@ -33,7 +33,13 @@ impl Desktop {
                 row()
                     .gap_3()
                     .child(icon("history").text_color(rgb(palette().accent)))
-                    .child(div().flex_1().text_size(px(16.)).child("Undo history"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Undo history"),
+                    )
                     .child(caption(format!(
                         "{count} {}",
                         if count == 1 { "step" } else { "steps" }
@@ -52,6 +58,9 @@ impl Desktop {
             .child(
                 row()
                     .gap_2()
+                    .rounded_lg()
+                    .bg(rgb(palette().panel))
+                    .p_1()
                     .child(
                         Button::new("history-undo")
                             .small()
@@ -101,7 +110,7 @@ impl Desktop {
                     .gap_2()
                     .p_3()
                     .rounded_md()
-                    .bg(rgb(palette().control))
+                    .bg(rgb(palette().panel))
                     .child(
                         div()
                             .text_size(px(14.))
@@ -166,10 +175,7 @@ impl Desktop {
                             .scrollbar_show(ScrollbarShow::Always),
                     ),
                 )
-                .child(help_icon(
-                    "history-help",
-                    "Double-click an entry to restore that point in undo history.",
-                ));
+                .child(caption("Double-click a step to restore it.").px_1());
         }
         if !view.boundary.is_empty() {
             let detail = view.boundary.clone();
@@ -207,7 +213,7 @@ impl Desktop {
             .bg(rgb(if current {
                 palette().selected
             } else {
-                palette().panel
+                palette().surface
             }))
             .when(enabled, |r| {
                 r.cursor_pointer().hover(|s| s.bg(rgb(palette().hover)))

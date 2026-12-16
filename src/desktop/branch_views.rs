@@ -5,14 +5,36 @@ use crate::git::operations::cleanup::Section;
 pub(super) fn branch_row(selected: bool) -> Div {
     row()
         .w_full()
-        .h(px(40.))
-        .px_4()
-        .bg(rgb(if selected {
-            palette().selected
-        } else {
-            palette().bg
-        }))
-        .hover(|s| s.bg(rgb(palette().hover)))
+        .h(px(36.))
+        .px_3()
+        .rounded(px(7.))
+        .when(selected, |s| s.bg(rgb(palette().selected)))
+        .hover(|s| {
+            s.bg(rgb(if selected {
+                palette().selected_hover
+            } else {
+                palette().hover
+            }))
+        })
+}
+
+fn heading(width: f32) -> Div {
+    row()
+        .w(px(width))
+        .flex_shrink_0()
+        .border_l_1()
+        .border_color(rgb(palette().line))
+        .pl_3()
+}
+
+fn activity_cell(width: f32) -> Div {
+    div()
+        .w(px(width))
+        .pl_3()
+        .flex_shrink_0()
+        .truncate()
+        .text_size(px(13.))
+        .text_color(rgb(palette().muted))
 }
 
 type Paints = std::rc::Rc<std::cell::RefCell<[Option<(u64, Bounds<Pixels>)>; 16]>>;
@@ -53,7 +75,7 @@ impl Desktop {
                                 } => {
                                     let path = path.clone();
                                     let toggle = path.clone();
-                                    return row()
+                                    return branch_row(false)
                                         .relative()
                                         .children(
                                             (path == "fixes")
@@ -61,14 +83,8 @@ impl Desktop {
                                                 .flatten(),
                                         )
                                         .id(SharedString::from(format!("branch-folder-{path}")))
-                                        .w_full()
-                                        .h(px(40.))
-                                        .pl(px(16. + *depth as f32 * 18.))
-                                        .pr_4()
-                                        .gap_2()
-                                        .bg(rgb(palette().bg))
+                                        .pl(px(12. + *depth as f32 * 18.))
                                         .cursor_pointer()
-                                        .hover(|s| s.bg(rgb(palette().hover)))
                                         .child(icon(
                                             if b.collapsed.contains(&path) && b.query.is_empty() {
                                                 "right"
@@ -77,7 +93,12 @@ impl Desktop {
                                             },
                                         ))
                                         .child(icon("folder").text_color(rgb(palette().accent)))
-                                        .child(name.clone())
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child(name.clone()),
+                                        )
                                         .child(caption(count.to_string()))
                                         .on_click(cx.listener(move |v, _, _, cx| {
                                             v.branch_folder_action(toggle.clone(), cx);
@@ -116,15 +137,7 @@ impl Desktop {
                                     gpui_component::tooltip::Tooltip::new(name.clone()).build(w, cx)
                                 }
                             })
-                            .w_full()
-                            .h(px(40.))
-                            .px_4()
-                            .pl(px(16. + depth as f32 * 18.))
-                            .bg(rgb(if b.selected == i {
-                                palette().selected
-                            } else {
-                                palette().bg
-                            }))
+                            .pl(px(12. + depth as f32 * 18.))
                             .cursor_pointer()
                             .child(
                                 icon(if entry.current {
@@ -147,11 +160,29 @@ impl Desktop {
                                 )),
                             )
                             .child(
-                                div()
+                                row()
                                     .flex_1()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(v.branch_matches.styled(display_name)),
+                                    .min_w(px(112.))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .when(entry.current, |s| {
+                                                s.font_weight(FontWeight::SEMIBOLD)
+                                            })
+                                            .child(v.branch_matches.styled(display_name)),
+                                    )
+                                    .when(entry.current, |r| {
+                                        r.child(
+                                            caption("Current")
+                                                .px_2()
+                                                .py(px(2.))
+                                                .flex_shrink_0()
+                                                .rounded_md()
+                                                .bg(rgb(palette().control))
+                                                .text_color(rgb(palette().accent)),
+                                        )
+                                    }),
                             )
                             .when(!entry.paired_remotes.is_empty(), |r| {
                                 r.child(
@@ -165,8 +196,9 @@ impl Desktop {
                                 .child(
                                     div()
                                         .max_w(px(200.))
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(13.))
                                         .text_color(rgb(palette().remote_text))
                                         .child(entry.paired_remotes[0].label()),
                                 )
@@ -189,44 +221,35 @@ impl Desktop {
                                 })
                             })
                             .child(
-                                div()
-                                    .w(px(150.))
-                                    .flex_shrink_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_color(rgb(palette().muted))
-                                    .child(
-                                        v.branch_matches.styled(
-                                            entry
-                                                .activity
-                                                .as_ref()
-                                                .map(|a| a.author.clone())
-                                                .unwrap_or_default(),
-                                        ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .w(px(190.))
-                                    .flex_shrink_0()
-                                    .text_color(rgb(palette().muted))
-                                    .text_size(px(12.))
-                                    .child(
+                                activity_cell(160.).child(
+                                    v.branch_matches.styled(
                                         entry
                                             .activity
                                             .as_ref()
-                                            .map(|a| {
-                                                format!(
-                                                    "{}{} commits this week",
-                                                    a.recent,
-                                                    if a.limited { "+" } else { "" }
-                                                )
-                                            })
-                                            .unwrap_or_else(|| "Loading activity…".into()),
+                                            .map(|a| a.author.clone())
+                                            .unwrap_or_default(),
                                     ),
+                                ),
                             )
                             .child(
-                                div().w(px(90.)).flex_shrink_0().text_right().child(caption(
+                                activity_cell(132.).child(
+                                    entry
+                                        .activity
+                                        .as_ref()
+                                        .map(|a| {
+                                            let suffix = if a.limited { "+" } else { "" };
+                                            let noun = if a.recent == 1 && !a.limited {
+                                                "commit"
+                                            } else {
+                                                "commits"
+                                            };
+                                            format!("{}{suffix} {noun}", a.recent)
+                                        })
+                                        .unwrap_or_else(|| "Loading…".into()),
+                                ),
+                            )
+                            .child(
+                                activity_cell(104.).child(
                                     entry
                                         .activity
                                         .as_ref()
@@ -237,7 +260,7 @@ impl Desktop {
                                             )
                                         })
                                         .unwrap_or_default(),
-                                )),
+                                ),
                             )
                             .on_click(cx.listener(move |v, e: &ClickEvent, window, cx| {
                                 v.action(Action::Branch(i), window, cx);
@@ -267,17 +290,27 @@ impl Desktop {
             .flex_1()
             .child(
                 row()
-                    .h(px(48.))
+                    .h(px(50.))
                     .flex_shrink_0()
-                    .px_3()
-                    .border_b_1()
-                    .border_color(rgb(palette().line))
+                    .px_4()
+                    .child(section_heading("branch", "Branches"))
+                    .child(
+                        caption(browser.matching_count.to_string())
+                            .px_2()
+                            .rounded_md()
+                            .bg(rgb(palette().control)),
+                    )
+                    .child(toolbar_separator())
+                    .child(self.button(
+                        "branches-create",
+                        "New branch",
+                        self.new_branch_action(),
+                        cx,
+                    ))
+                    .child(toolbar_separator())
                     .child(
                         row()
-                            .gap_0()
-                            .border_1()
-                            .border_color(rgb(palette().line))
-                            .rounded_md()
+                            .gap_1()
                             .child(
                                 Button::new("branch-view-list")
                                     .small()
@@ -301,12 +334,11 @@ impl Desktop {
                                     })),
                             ),
                     )
-                    .child(caption(format!("{} branches", browser.matching_count)).ml_3())
                     .child(div().flex_1())
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(180.))
+                            .min_w(px(256.))
                             .max_w(px(420.))
                             .child(toolbar_filter(
                                 &self.branch_filter,
@@ -316,54 +348,87 @@ impl Desktop {
                             )),
                     ),
             )
+            .when(browser.loading, |s| {
+                s.child(caption("Refreshing branches…").px_4().py_1())
+            })
+            .when(!browser.status.is_empty(), |s| {
+                s.child(caption(browser.status.clone()).px_4().py_1())
+            })
+            .children(browser.errors.iter().cloned().map(|e| {
+                row()
+                    .px_4()
+                    .py_1()
+                    .child(
+                        icon("info")
+                            .size(px(14.))
+                            .text_color(rgb(palette().warning)),
+                    )
+                    .child(caption(e))
+            }))
             .child(
                 row()
                     .relative()
                     .children(self.todo_probe(6))
-                    .h(px(34.))
+                    .h(px(32.))
                     .flex_shrink_0()
-                    .px_4()
+                    .mx_2()
+                    .px_3()
                     .border_b_1()
-                    .border_color(rgb(palette().line))
-                    .child(div().w(px(18.)).flex_shrink_0())
+                    .border_color(rgb(palette().inspector_line))
+                    .child(div().w(px(16.)).flex_shrink_0())
                     .child(div().flex_1().child(self.branch_sort_button(
                         "sort-branch-name",
                         "Name",
                         crate::branches::SortColumn::Name,
                         cx,
                     )))
-                    .child(div().w(px(150.)).flex_shrink_0().child(caption("Author")))
-                    .child(
-                        div()
-                            .w(px(190.))
-                            .flex_shrink_0()
-                            .child(self.branch_sort_button(
-                                "sort-branch-activity",
-                                "Activity",
-                                crate::branches::SortColumn::Activity,
-                                cx,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .w(px(90.))
-                            .flex_shrink_0()
-                            .child(self.branch_sort_button(
-                                "sort-branch-commit",
-                                "Last commit",
-                                crate::branches::SortColumn::LastCommit,
-                                cx,
-                            )),
-                    ),
+                    .child(heading(160.).child(caption("Author")))
+                    .child(heading(132.).child(self.branch_sort_button(
+                        "sort-branch-activity",
+                        "This week",
+                        crate::branches::SortColumn::Activity,
+                        cx,
+                    )))
+                    .child(heading(104.).child(self.branch_sort_button(
+                        "sort-branch-commit",
+                        "Last commit",
+                        crate::branches::SortColumn::LastCommit,
+                        cx,
+                    ))),
             )
-            .when(browser.loading, |s| {
-                s.child(caption("Refreshing branches…"))
-            })
-            .when(!browser.status.is_empty(), |s| {
-                s.child(caption(browser.status.clone()))
-            })
-            .children(browser.errors.iter().cloned().map(caption))
-            .child(self.scroll_region(3, list, Scrollbar::vertical(&self.branches_scroll), cx))
+            .when(
+                !browser.loading && browser.matching_count == 0 && !browser.query.is_empty(),
+                |s| {
+                    s.child(
+                        column()
+                            .items_center()
+                            .pt_6()
+                            .gap_2()
+                            .child(
+                                icon("search")
+                                    .size(px(24.))
+                                    .text_color(rgb(palette().muted)),
+                            )
+                            .child("No matching branches")
+                            .child(caption("Try a different branch name or author.")),
+                    )
+                },
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .px_2()
+                    .pt_1()
+                    .child(self.scroll_region(
+                        3,
+                        list,
+                        Scrollbar::vertical(&self.branches_scroll),
+                        cx,
+                    )),
+            )
             .into_any_element()
     }
 }

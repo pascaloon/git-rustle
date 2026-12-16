@@ -13,6 +13,7 @@ mod groups;
 mod scenario;
 
 pub(super) const RAIL_WIDTH: f32 = 52.;
+const DOCKED_WIDTH: f32 = 212.;
 const EXPANDED_WIDTH: f32 = 244.;
 
 #[derive(Clone, Copy)]
@@ -52,6 +53,10 @@ pub(super) struct State {
     pub(super) opening: bool,
     pub(super) welcome: bool,
     expanded: bool,
+    docked: bool,
+    collapsed: bool,
+    pub(super) short: bool,
+    wide: bool,
     header_hovered: bool,
     window_hovered: bool,
     drafts: HashMap<String, crate::update::CommitDraft>,
@@ -278,7 +283,8 @@ impl Desktop {
             .children(self.workspace_probe(scenario::Part::RepositoryTitle, false))
             .child(
                 div()
-                    .text_size(px(18.))
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .truncate()
                     .child(self.engine.app.repo_name.clone()),
             )
@@ -334,11 +340,25 @@ impl Desktop {
     }
 
     pub(super) fn sidebar_width(&self) -> f32 {
-        RAIL_WIDTH
+        if self.workspaces.docked {
+            DOCKED_WIDTH
+        } else {
+            RAIL_WIDTH
+        }
+    }
+
+    pub(super) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        if self.workspaces.wide {
+            self.workspaces.collapsed = !self.workspaces.collapsed;
+            self.workspaces.expanded = false;
+        } else {
+            self.workspaces.expanded = !self.workspaces.expanded;
+        }
+        cx.notify();
     }
 
     pub(super) fn compact_workspace_graph(&self, window: &Window) -> bool {
-        window.viewport_size().width < px(1000.)
+        window.viewport_size().width - px(self.sidebar_width()) < px(960.)
     }
 
     pub(super) fn workspace_subject_probe(&self) -> Option<AnyElement> {
@@ -350,6 +370,9 @@ impl Desktop {
     }
 
     pub(super) fn workspace_hover_changed(&mut self, window: &Window) {
+        self.workspaces.short = window.viewport_size().height < px(680.);
+        self.workspaces.wide = window.viewport_size().width >= px(1200.);
+        self.workspaces.docked = self.workspaces.wide && !self.workspaces.collapsed;
         let hovered = window.is_window_hovered();
         if self.workspaces.window_hovered && !hovered {
             self.workspaces.expanded = false;
@@ -370,13 +393,17 @@ impl Desktop {
             .w_full()
             .min_h_0()
             .gap_0()
-            .child(div().w(px(RAIL_WIDTH)).flex_shrink_0())
+            .child(div().w(px(self.sidebar_width())).flex_shrink_0())
             .child(
                 column()
                     .relative()
                     .children(self.workspace_probe(scenario::Part::Content, false))
                     .flex_1()
                     .h_full()
+                    .mr(px(6.))
+                    .rounded_lg()
+                    .bg(rgb(palette().bg))
+                    .overflow_hidden()
                     .child(content),
             )
             .child(self.workspace_sidebar(window, cx))
@@ -390,18 +417,15 @@ impl Desktop {
     }
 
     fn workspace_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let black = current_theme() == crate::appearance::ThemeChoice::Black;
         let colors = palette();
-        let expanded = self.workspaces.expanded;
+        let expanded = self.workspaces.docked || self.workspaces.expanded;
         let welcome = self.workspaces.welcome || self.engine.landing();
         let current = self.engine.repository_root();
         let store = &self.workspaces.store;
         let mut group_offset = store.repositories.len();
         let mut duplicates = HashMap::new();
-        if expanded || black {
-            for path in store.pins() {
-                *duplicates.entry(repo_name(path)).or_insert(0) += 1;
-            }
+        for path in store.pins() {
+            *duplicates.entry(repo_name(path)).or_insert(0) += 1;
         }
         column()
             .id("workspace-rail")
@@ -409,17 +433,19 @@ impl Desktop {
             .top_0()
             .bottom_0()
             .left_0()
-            .w(px(if expanded { EXPANDED_WIDTH } else { RAIL_WIDTH }))
-            .gap_1()
-            .p_1()
-            .border_r_1()
-            .border_color(rgb(if black && !expanded {
-                colors.inspector_line
+            .w(px(if self.workspaces.docked {
+                DOCKED_WIDTH
+            } else if expanded {
+                EXPANDED_WIDTH
             } else {
-                colors.line
+                RAIL_WIDTH
             }))
-            .bg(rgb(if black { colors.bg } else { colors.panel }))
-            .when(expanded, |rail| rail.shadow_lg())
+            .gap(px(if self.workspaces.short { 2. } else { 4. }))
+            .py_1()
+            .px(px(if self.workspaces.docked { 10. } else { 5. }))
+            .when(expanded && !self.workspaces.docked, |rail| {
+                rail.bg(rgb(colors.chrome)).rounded_r_lg().shadow_lg()
+            })
             .occlude()
             .on_hover(cx.listener(|v, hovered, _, cx| v.set_workspace_hover(*hovered, cx)))
             // GPUI can retain the element's hover flag when the pointer leaves the window.
@@ -428,7 +454,7 @@ impl Desktop {
                     v.set_workspace_hover(true, cx);
                 }
             }))
-            .children(self.workspace_probe(scenario::Part::Sidebar, expanded))
+            .children(self.workspace_probe(scenario::Part::Sidebar, self.workspaces.expanded))
             .child(
                 row()
                     .relative()
@@ -437,23 +463,47 @@ impl Desktop {
                     .child(
                         self.sidebar_control(SidebarControl::Home, welcome, true, window, cx)
                             .child(workspace_item(
-                                icon("home")
-                                    .size(px(if black { 18. } else { 20. }))
-                                    .text_color(rgb(if black && !welcome {
-                                        colors.muted
-                                    } else {
-                                        colors.text
-                                    })),
+                                icon("home").size(px(17.)).text_color(rgb(colors.accent)),
                                 expanded.then(|| ("Home".into(), None)),
-                                black,
                             ))
                             .tooltip(|window, cx| {
                                 gpui_component::tooltip::Tooltip::new("Home").build(window, cx)
                             })
                             .on_click(cx.listener(|v, _, _, cx| v.show_welcome(cx))),
                     )
-                    .when(expanded, |header| {
-                        header.child(
+                    .children(self.workspace_probe(scenario::Part::Home, welcome)),
+            )
+            .when(!self.engine.landing(), |rail| {
+                rail.child(self.navigation(expanded, cx))
+            })
+            .child(
+                div()
+                    .h(px(1.))
+                    .mx_2()
+                    .my_1()
+                    .flex_shrink_0()
+                    .bg(rgb(colors.line)),
+            )
+            .child(
+                row()
+                    .h(px(30.))
+                    .flex_shrink_0()
+                    .gap_0()
+                    .child(
+                        row()
+                            .w(px(42.))
+                            .justify_center()
+                            .child(icon("pin").size(px(15.)).text_color(rgb(colors.muted))),
+                    )
+                    .when(expanded, |r| {
+                        r.child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Pinned"),
+                        )
+                        .child(div().flex_1())
+                        .child(
                             self.sidebar_icon(
                                 SidebarControl::NewGroup,
                                 "plus",
@@ -462,19 +512,10 @@ impl Desktop {
                                 window,
                                 cx,
                             )
-                            .on_click(
-                                cx.listener(|v, _, window, cx| v.edit_group(None, window, cx)),
-                            ),
+                            .on_click(cx.listener(|v, _, w, cx| v.edit_group(None, w, cx))),
                         )
-                    })
-                    .children(workspace_selection_marker(black && welcome))
-                    .children(self.workspace_probe(scenario::Part::Home, welcome)),
+                    }),
             )
-            .child(div().h(px(1.)).mx_1().flex_shrink_0().bg(rgb(if black {
-                colors.inspector_line
-            } else {
-                colors.line
-            })))
             .child(
                 column()
                     .id("workspace-pins")
@@ -484,7 +525,28 @@ impl Desktop {
                     .gap_1()
                     .when(
                         expanded && store.groups.is_empty() && store.repositories.is_empty(),
-                        |list| list.child(caption("No pinned repositories").px_2().py_2()),
+                        |list| {
+                            if let Some(path) = current {
+                                let path = path.to_path_buf();
+                                list.child(
+                                    Button::new("pin-current")
+                                        .small()
+                                        .ghost()
+                                        .label("Pin this repository")
+                                        .icon(gpui_component::Icon::default().path("rustle/plus"))
+                                        .disabled(!self.workspaces.loaded || self.workspaces.saving)
+                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                            v.toggle_pin(path.clone(), cx)
+                                        })),
+                                )
+                            } else {
+                                list.child(
+                                    caption("Pin a recent repository to keep it here.")
+                                        .px_3()
+                                        .py_1(),
+                                )
+                            }
+                        },
                     )
                     .when(
                         !store.groups.is_empty() && !store.repositories.is_empty(),
@@ -512,6 +574,30 @@ impl Desktop {
                             }))
                     })),
             )
+            .child(
+                row()
+                    .id("open-workspace")
+                    .h(px(35.))
+                    .gap_0()
+                    .flex_shrink_0()
+                    .rounded_lg()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(palette().hover)))
+                    .child(
+                        row()
+                            .w(px(42.))
+                            .justify_center()
+                            .child(icon("folder").size(px(17.)).text_color(rgb(colors.warning))),
+                    )
+                    .when(expanded, |s| s.child("Open repository"))
+                    .tooltip(|w, cx| {
+                        gpui_component::tooltip::Tooltip::new("Open repository").build(w, cx)
+                    })
+                    .on_click(cx.listener(|v, _, w, cx| v.pick_directory(w, cx))),
+            )
+            .when(!self.engine.landing(), |s| {
+                s.child(self.settings_entry(expanded, cx))
+            })
     }
 
     fn workspace_pin(
@@ -523,8 +609,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let expanded = self.workspaces.expanded;
-        let black = current_theme() == crate::appearance::ThemeChoice::Black;
+        let expanded = self.workspaces.docked || self.workspaces.expanded;
         let can_open = !self.workspaces.opening && !self.picking_directory;
         let selected = !self.workspaces.welcome && current.is_some_and(|root| same(root, path));
         let name = repo_name(path);
@@ -532,7 +617,7 @@ impl Desktop {
             .get(&name)
             .is_some_and(|count| *count > 1)
             .then(|| checkout_parent(path));
-        let glyph = workspace_glyph(path, &name, parent.as_deref(), black, selected);
+        let glyph = workspace_glyph(path, &name, parent.as_deref());
         let label = expanded.then_some((name, parent));
         row()
             .relative()
@@ -543,7 +628,7 @@ impl Desktop {
             .children(self.workspace_probe(scenario::Part::Pin(i), selected))
             .child(
                 self.sidebar_control(SidebarControl::Open(i), selected, can_open, window, cx)
-                    .child(workspace_item(glyph, label, black))
+                    .child(workspace_item(glyph, label))
                     .tooltip({
                         let path = display_path(path);
                         move |window, cx| {
@@ -594,7 +679,7 @@ impl Desktop {
                     )
                 })
             })
-            .children(workspace_selection_marker(black && selected))
+            .children(workspace_selection_marker(selected))
     }
 
     fn sidebar_icon(
@@ -626,13 +711,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let colors = palette();
-        let black = current_theme() == crate::appearance::ThemeChoice::Black;
         let id = control.id();
-        let fill = if black {
-            colors.control
-        } else {
-            colors.selected
-        };
         row()
             .id(id.clone())
             .relative()
@@ -641,7 +720,7 @@ impl Desktop {
             .rounded_md()
             .border_1()
             .border_color(rgba(0))
-            .when(selected, |button| button.bg(rgb(fill)))
+            .when(selected, |button| button.bg(rgb(colors.surface)))
             .when(enabled, |button| {
                 let focus = window
                     .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
@@ -653,21 +732,13 @@ impl Desktop {
                     .track_focus(&focus)
                     .cursor_pointer()
                     .hover(|s| {
-                        s.bg(rgb(if black {
-                            colors.control
-                        } else if selected {
-                            colors.selected_hover
+                        s.bg(rgb(if selected {
+                            colors.surface
                         } else {
                             colors.hover
                         }))
                     })
-                    .active(|s| {
-                        s.bg(rgb(if black {
-                            colors.control
-                        } else {
-                            colors.selected
-                        }))
-                    })
+                    .active(|s| s.bg(rgb(colors.selected)))
                     .focus(|s| s.border_color(rgb(colors.muted)))
                     .children(
                         focus
@@ -682,11 +753,7 @@ impl Desktop {
     }
 }
 
-fn workspace_item(
-    glyph: impl IntoElement,
-    label: Option<(String, Option<String>)>,
-    black: bool,
-) -> Div {
+fn workspace_item(glyph: impl IntoElement, label: Option<(String, Option<String>)>) -> Div {
     row()
         .gap_0()
         .flex_1()
@@ -703,9 +770,10 @@ fn workspace_item(
                     .flex_1()
                     .overflow_hidden()
                     .items_start()
-                    .when(black, |text| text.text_size(px(13.)).line_height(px(17.)))
-                    .child(div().truncate().max_w(px(143.)).child(name))
-                    .children(detail.map(|text| caption(text).truncate().max_w(px(143.)))),
+                    .text_size(px(13.))
+                    .line_height(px(17.))
+                    .child(div().truncate().max_w_full().child(name))
+                    .children(detail.map(|text| caption(text).truncate().max_w_full())),
             )
         })
 }
@@ -719,17 +787,11 @@ fn workspace_selection_marker(selected: bool) -> Option<Div> {
             .w(px(2.))
             .h(px(18.))
             .rounded_full()
-            .bg(rgb(palette().muted))
+            .bg(rgb(palette().accent))
     })
 }
 
-fn workspace_glyph(
-    path: &Path,
-    name: &str,
-    parent: Option<&str>,
-    black: bool,
-    selected: bool,
-) -> AnyElement {
+fn workspace_glyph(path: &Path, name: &str, parent: Option<&str>) -> AnyElement {
     let colors = palette();
     let Some(initial) = name.chars().find(|c| c.is_alphanumeric()) else {
         return icon("folder")
@@ -737,15 +799,10 @@ fn workspace_glyph(
             .into_any_element();
     };
     let mut label = initial.to_uppercase().to_string();
-    if black
-        && let Some(initial) =
-            parent.and_then(|parent| parent.chars().find(|c| c.is_alphanumeric()))
-    {
+    if let Some(initial) = parent.and_then(|parent| parent.chars().find(|c| c.is_alphanumeric())) {
         label.extend(initial.to_uppercase());
     }
-    let foreground = if black {
-        if selected { colors.text } else { colors.muted }
-    } else {
+    let foreground = {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
         path_key(path).hash(&mut hash);
@@ -757,13 +814,10 @@ fn workspace_glyph(
         .items_center()
         .justify_center()
         .rounded_md()
-        .when(black, |glyph| {
-            glyph.border_1().border_color(rgb(colors.line))
-        })
-        .when(!black, |glyph| glyph.bg(rgb(colors.control)))
+        .bg(rgba((foreground << 8) | 0x1c))
         .text_color(rgb(foreground))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(if black { 10. } else { 13. }))
+        .text_size(px(if label.len() > 1 { 10. } else { 13. }))
         .child(label)
         .into_any_element()
 }

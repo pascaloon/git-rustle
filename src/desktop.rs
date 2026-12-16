@@ -47,6 +47,7 @@ mod ref_storage;
 mod refresh_bench;
 mod requests;
 mod settings_view;
+mod shell;
 mod stashes;
 mod status;
 mod todo_bench;
@@ -98,6 +99,7 @@ pub fn run(mut engine: Engine) {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Git Rustle".into()),
+                    appears_transparent: cfg!(target_os = "windows"),
                     ..Default::default()
                 }),
                 window_min_size: Some(size(px(900.), px(600.))),
@@ -349,7 +351,7 @@ fn settings_body() -> Div {
     column().w_full().flex_shrink_0().gap_1().p_3()
 }
 
-// Inputs use an inset surface in Dark; retain component defaults in other themes.
+// A consistent inset field across panels, dialogs and the command bar.
 fn themed_input(state: &Entity<InputState>) -> Input {
     Input::new(state).when(palette().input_bg != palette().bg, |input| {
         input.bg(rgb(palette().input_bg))
@@ -366,9 +368,13 @@ fn themed_select<D: gpui_component::select::SelectDelegate + 'static>(
 
 // Checkout and Git operation dialogs share one shell and action alignment.
 fn dialog_body(title: &'static str) -> Div {
-    column()
-        .gap_4()
-        .child(div().flex_shrink_0().text_size(px(22.)).child(title))
+    column().gap_4().child(
+        div()
+            .flex_shrink_0()
+            .text_size(px(20.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(title),
+    )
 }
 fn dialog_actions() -> Div {
     row().w_full().flex_shrink_0().justify_end().gap_2()
@@ -380,15 +386,15 @@ fn dialog_overlay(body: Div) -> Div {
         .p_6()
         .items_center()
         .justify_center()
-        .bg(rgba(0x00000099))
+        .bg(rgba(0x0d101964))
         .occlude()
         .child(
             body.w(px(560.))
                 .max_w_full()
                 .max_h_full()
                 .p_6()
-                .bg(rgb(palette().panel))
-                .rounded_lg()
+                .bg(rgb(palette().surface))
+                .rounded_xl()
                 .border_1()
                 .border_color(rgb(palette().line))
                 .shadow_lg(),
@@ -483,100 +489,7 @@ fn toolbar_filter(
     }
 }
 
-fn tab_bar() -> Stateful<Div> {
-    row()
-        .id("main-tabs")
-        .overflow_x_scroll()
-        .h(px(38.))
-        .flex_shrink_0()
-        .gap_0()
-        .px_3()
-        .border_b_1()
-        .border_color(rgb(palette().line))
-}
-
-fn tab_item(id: impl Into<ElementId>, active: bool, enabled: bool) -> Stateful<Div> {
-    row()
-        .id(id)
-        .h_full()
-        .flex_shrink_0()
-        .px_4()
-        .border_b_2()
-        .border_color(rgb(if active {
-            palette().accent
-        } else {
-            palette().bg
-        }))
-        .bg(rgb(if active {
-            palette().panel
-        } else {
-            palette().bg
-        }))
-        .text_color(rgb(if enabled {
-            palette().text
-        } else {
-            palette().muted
-        }))
-        .when(enabled, |s| {
-            s.cursor_pointer().hover(|s| s.bg(rgb(palette().hover)))
-        })
-}
-
 impl Desktop {
-    fn tabs(&self, cx: &Context<Self>) -> AnyElement {
-        let app = &self.engine.app;
-        let current = if self.composer.as_ref().is_some_and(|c| c.active) {
-            Tab::Request
-        } else if let Some(tab) = self.operations.tab {
-            tab
-        } else if self.cleanup.open {
-            Tab::Cleanup
-        } else if self.stashes.open {
-            Tab::Stashes
-        } else if app.settings.open {
-            Tab::Settings
-        } else if app.branches.open {
-            Tab::Branches
-        } else if matches!(app.mode, Mode::Diff(_)) {
-            Tab::Diff
-        } else {
-            Tab::Graph
-        };
-        let has_diff = app.parked_diff.is_some() || matches!(app.mode, Mode::Diff(_));
-        tab_bar()
-            .children(
-                [
-                    (Tab::Graph, "graph", "Git Graph"),
-                    (Tab::Branches, "branch", "Branches"),
-                    (Tab::Stashes, "stash", "Stashes"),
-                    (Tab::Cleanup, "broom", "Cleanup"),
-                    (Tab::Request, "branch", "New PR / MR"),
-                    (Tab::Rebase, "graph", "Interactive rebase"),
-                    (Tab::Conflicts, "diff", "Conflicts"),
-                    (Tab::Diff, "diff", "Diff"),
-                    (Tab::Settings, "settings", "Settings"),
-                ]
-                .into_iter()
-                .filter(|(t, _, _)| *t != Tab::Diff || has_diff)
-                .filter(|(t, _, _)| *t != Tab::Request || self.composer.is_some())
-                .filter(|(t, _, _)| {
-                    *t != Tab::Rebase
-                        || self.operations.rebase_open
-                        || self.engine.operations.interactive_rebase
-                })
-                .filter(|(t, _, _)| {
-                    *t != Tab::Conflicts || self.engine.operations.conflict.is_some()
-                })
-                .enumerate()
-                .map(|(i, (tab, name, label))| {
-                    tab_item(("tab", i), current == tab, true)
-                        .child(icon(name))
-                        .child(label)
-                        .on_click(cx.listener(move |v, _, w, cx| v.action(Action::Tab(tab), w, cx)))
-                }),
-            )
-            .into_any_element()
-    }
     fn new_branch_action(&self) -> Action {
         Action::Operation(Box::new(operations::Action::Open(
             operations::Dialog::Create,
@@ -907,10 +820,10 @@ impl Desktop {
                         .children(self.graph_context_probe(1))
                         .w(px(320.))
                         .p_1()
-                        .bg(rgb(palette().panel))
+                        .bg(rgb(palette().surface))
                         .border_1()
                         .border_color(rgb(palette().line))
-                        .rounded_md()
+                        .rounded(px(11.))
                         .shadow_lg()
                         .occlude()
                         .children(
@@ -922,7 +835,8 @@ impl Desktop {
                             [("Commit", commit), ("Branch", branch)]
                                 .into_iter()
                                 .filter(|(_, items)| !items.is_empty())
-                                .map(|(name, _)| {
+                                .enumerate()
+                                .map(|(index, (name, _))| {
                                     row()
                                         .id(SharedString::from(format!("graph-menu-group-{name}")))
                                         .relative()
@@ -933,13 +847,17 @@ impl Desktop {
                                         }))
                                         .h(px(36.))
                                         .flex_shrink_0()
-                                        .px_2()
-                                        .rounded_sm()
+                                        .px_3()
+                                        .gap_3()
+                                        .rounded(px(7.))
+                                        .when(index == 0, |s| {
+                                            s.border_t_1().border_color(rgb(palette().line))
+                                        })
                                         .cursor_pointer()
                                         .bg(rgb(if group == Some(name) {
-                                            palette().selected_hover
+                                            palette().selected
                                         } else {
-                                            palette().panel
+                                            palette().surface
                                         }))
                                         .child(icon(if name == "Commit" {
                                             "graph"
@@ -948,7 +866,11 @@ impl Desktop {
                                         }))
                                         .child(name)
                                         .child(div().flex_1())
-                                        .child(icon("right"))
+                                        .child(
+                                            icon("right")
+                                                .size(px(14.))
+                                                .text_color(rgb(palette().muted)),
+                                        )
                                         .on_mouse_move(cx.listener(move |v, _, _, cx| {
                                             v.graph_menu_group_hover(name, cx);
                                         }))
@@ -976,10 +898,10 @@ impl Desktop {
                                 |menu| menu.track_scroll(&self.graph_context.submenu_scroll),
                             )
                             .p_1()
-                            .bg(rgb(palette().panel))
+                            .bg(rgb(palette().surface))
                             .border_1()
                             .border_color(rgb(palette().line))
-                            .rounded_md()
+                            .rounded(px(11.))
                             .shadow_lg()
                             .occlude()
                             .children(selected.into_iter().enumerate().map(|(i, item)| {
@@ -1002,6 +924,24 @@ impl Desktop {
         (action, name, label, enabled): (Action, &'static str, String, bool),
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        let destructive = matches!(
+            &action,
+            Action::Operation(op) if matches!(op.as_ref(), operations::Action::Open(
+                operations::Dialog::Delete | operations::Dialog::Reset, ..
+            ))
+        );
+        let tint = if !enabled {
+            palette().muted
+        } else if destructive {
+            palette().removed
+        } else {
+            match name {
+                "sparkles" => palette().colors[2],
+                "branch" | "graph" => palette().remote_text,
+                "tag" => palette().added,
+                _ => palette().text,
+            }
+        };
         row()
             .id(("commit-menu-item", i))
             .relative()
@@ -1009,22 +949,25 @@ impl Desktop {
             .children(self.graph_context_safe_probe(&action))
             .h(px(36.))
             .flex_shrink_0()
-            .px_2()
-            .rounded_sm()
+            .px_3()
+            .gap_3()
+            .rounded(px(7.))
             .text_color(rgb(if enabled {
                 palette().text
             } else {
                 palette().muted
             }))
-            .child(icon(name).text_color(rgb(if enabled {
-                palette().text
-            } else {
-                palette().muted
-            })))
+            .child(icon(name).text_color(rgb(tint)))
             .child(div().flex_1().min_w_0().truncate().child(label))
             .when(enabled, |s| {
                 s.cursor_pointer()
-                    .hover(|s| s.bg(rgb(palette().selected_hover)))
+                    .hover(move |s| {
+                        s.bg(rgb(if destructive {
+                            palette().removed_bg
+                        } else {
+                            palette().hover
+                        }))
+                    })
                     .on_click(cx.listener(move |v, _, w, cx| {
                         cx.stop_propagation();
                         v.graph_menu_activate(action.clone(), w, cx);
@@ -1093,7 +1036,8 @@ impl Desktop {
         let ai = ai::State::new(window, cx);
         let operations = operations::Panel::new(window, cx);
         engine.mark("GPUI window ready");
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search commits…"));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search commits   (Ctrl+F)"));
         let branch_filter = cx
             .new(|cx| InputState::new(window, cx).placeholder("Filter branches or latest author…"));
         let description = cx.new(|cx| {
@@ -1541,7 +1485,7 @@ impl Desktop {
             discard_scenario: pending_discard::Scenario::default(),
             settings_loaded: false,
             branches_loaded: false,
-            graph_width: 84.,
+            graph_width: 70.,
             resizing_graph: false,
             word_wrap: false,
             wrap_anchor: None,
@@ -1562,7 +1506,7 @@ impl Desktop {
             detail_text,
             diff_path,
             diff_find: Default::default(),
-            pane_width: 470.,
+            pane_width: 390.,
             resizing: false,
             diff_sidebar: 320.,
             resizing_diff: false,
@@ -2449,15 +2393,18 @@ impl Desktop {
             .px_2()
             .h(px(30.))
             .rounded_md()
-            .bg(rgb(if save && enabled {
-                palette().accent
-            } else if active {
-                palette().selected
-            } else {
-                palette().control
-            }))
+            .when(icon_name.is_none() || active || save, |s| {
+                s.bg(rgb(if save && enabled {
+                    palette().accent
+                } else if active {
+                    palette().selected
+                } else {
+                    palette().control
+                }))
+            })
+            .when(save, |s| s.font_weight(FontWeight::SEMIBOLD).px_4())
             .text_color(rgb(if save && enabled {
-                palette().bg
+                palette().on_accent
             } else if active {
                 palette().accent
             } else if enabled {
@@ -2469,12 +2416,22 @@ impl Desktop {
                 s.cursor_pointer().hover(move |s| {
                     s.bg(rgb(if save {
                         palette().accent_hover
-                    } else {
+                    } else if active {
                         palette().selected_hover
+                    } else {
+                        palette().hover
                     }))
                 })
             })
-            .when_some(icon_name, |s, n| s.child(icon(n)))
+            .when_some(icon_name, |s, n| {
+                s.child(icon(n).text_color(rgb(if !enabled {
+                    palette().muted
+                } else if active {
+                    palette().accent
+                } else {
+                    palette().text
+                })))
+            })
             .when_some(icon_name, |s, n| {
                 s.tooltip(move |w, cx| {
                     gpui_component::tooltip::Tooltip::new(match n {
@@ -2516,14 +2473,54 @@ impl Desktop {
     }
     fn graph_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let compact = self.compact_workspace_graph(window);
+        let branch = self
+            .engine
+            .app
+            .refs
+            .as_ref()
+            .and_then(|r| r.head_branch.clone());
         row()
             .relative()
             .children(self.todo_probe(0))
             .h(px(48.))
             .flex_shrink_0()
             .px_3()
-            .border_b_1()
-            .border_color(rgb(palette().line))
+            .child(
+                row()
+                    .id("graph-location")
+                    .flex_1()
+                    .h(px(32.))
+                    .px_3()
+                    .rounded_lg()
+                    .bg(rgb(palette().panel))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(palette().hover)))
+                    .child(icon("branch").text_color(rgb(palette().accent)))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(branch.unwrap_or_else(|| {
+                                if self.engine.app.refs.is_some() {
+                                    "Detached HEAD"
+                                } else {
+                                    "Loading…"
+                                }
+                                .to_owned()
+                            })),
+                    )
+                    .child(icon("right").size(px(13.)).text_color(rgb(palette().muted)))
+                    .child(caption("Git Graph").whitespace_nowrap())
+                    .child(div().flex_1())
+                    .child(icon("down").size(px(14.)).text_color(rgb(palette().muted)))
+                    .tooltip(|w, cx| {
+                        gpui_component::tooltip::Tooltip::new("Browse branches").build(w, cx)
+                    })
+                    .on_click(
+                        cx.listener(|v, _, w, cx| v.action(Action::Tab(Tab::Branches), w, cx)),
+                    ),
+            )
             .child(
                 row()
                     .relative()
@@ -2540,13 +2537,13 @@ impl Desktop {
                     .children(self.toolbar_bounds_probe(3))
                     .child(self.button(
                         "pull",
-                        "",
+                        if compact { "" } else { "Pull" },
                         Action::Operation(Box::new(operations::Action::Pull)),
                         cx,
                     ))
                     .child(self.button(
                         "push",
-                        "",
+                        if compact { "" } else { "Push" },
                         Action::Operation(Box::new(operations::Action::Open(
                             operations::Dialog::Push,
                             String::new(),
@@ -2560,7 +2557,12 @@ impl Desktop {
                 row()
                     .relative()
                     .children(self.toolbar_bounds_probe(4))
-                    .child(self.button("create-branch", "", self.new_branch_action(), cx)),
+                    .child(self.button(
+                        "create-branch",
+                        if compact { "" } else { "Branch" },
+                        self.new_branch_action(),
+                        cx,
+                    )),
             )
             .when(
                 self.selected_commits
@@ -2576,8 +2578,6 @@ impl Desktop {
                     )))
                 },
             )
-            .child(div().flex_1())
-            .child(self.search_box(compact, cx))
             .child(self.graph_count())
             .into_any_element()
     }
@@ -2585,7 +2585,6 @@ impl Desktop {
         let app = &self.engine.app;
         let (total, matched) = self.toolbar_count_values();
         // Every search state reserves the widest possible count for this total.
-        // Monospace digits keep 0/total, partial results and total/total aligned.
         let digits = total.max(1).ilog10() as usize + 1;
         let characters = (digits + " commits".len()).max(digits * 2 + 1);
         let width = (characters as f32 * 7.2 + 8.).max(104.);
@@ -2599,16 +2598,25 @@ impl Desktop {
             .w(px(width))
             .flex_shrink_0()
             .text_right()
-            .font_family("Cascadia Mono")
             .children(self.toolbar_bounds_probe(1))
             .child(caption(text).whitespace_nowrap())
     }
-    fn graph(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn graph(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let n = self.engine.app.graph_len();
+        // Keep the header and virtualized body in lockstep, including while
+        // resizing either pane or restoring the window on a smaller display.
+        let available = f32::from(window.viewport_size().width) - self.sidebar_width() - 6.;
+        let compact = self.compact_workspace_graph(window);
+        let inspector = self
+            .pane_width
+            .min(available * if compact { 0.45 } else { 0.55 });
+        let width = available - inspector - 5.;
+        let graph_width = self.graph_width.min((width - 250.).max(28.));
+        let compact = compact || width - graph_width < 510.;
         let list = uniform_list(
             "history",
             n,
-            cx.processor(|v, range: std::ops::Range<usize>, window, cx| {
+            cx.processor(move |v, range: std::ops::Range<usize>, _, cx| {
                 v.viewport_rows[0] = v.viewport_rows[0].max(range.len());
                 v.reset_avatar_repository();
                 let app = &v.engine.app;
@@ -2626,8 +2634,6 @@ impl Desktop {
                 v.graph_selected_path
                     .select_many(&v.engine.app, range.clone(), &selected_ids);
                 let app = &v.engine.app;
-                let graph_width = v.graph_width;
-                let compact = v.compact_workspace_graph(window);
                 range
                     .map(|row_index| {
                         let selected =
@@ -2722,6 +2728,8 @@ impl Desktop {
                                         flags,
                                         hovered,
                                         graph_width,
+                                        row_index > 0,
+                                        rec.parents.len != 0,
                                         v.graph_polish_trace(row_index),
                                     ))
                                     .when(node_lane as f32 * 14. < graph_width, |graph| {
@@ -2730,7 +2738,7 @@ impl Desktop {
                                                 .id(("commit-node-hover", row_index))
                                                 .absolute()
                                                 .left(px(node_lane as f32 * 14. - 1.))
-                                                .top(px(8.))
+                                                .top(px((commit_row::HEIGHT - 16.) / 2.))
                                                 .size(px(16.))
                                                 .on_hover(cx.listener(
                                                     move |v, entered: &bool, _, cx| {
@@ -2790,10 +2798,7 @@ impl Desktop {
                                 } else {
                                     palette().pending_bg
                                 }))
-                                .border_l_2()
-                                .border_color(rgb(palette().accent))
-                                .pl(px(6.))
-                                .text_color(rgb(palette().accent_hover))
+                                .text_color(rgb(palette().accent))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(pending_graph_canvas(
                                     graph_width,
@@ -2805,10 +2810,15 @@ impl Desktop {
                                         .combined_row(&v.graph_selected_path, row_index),
                                     v.graph_polish_trace(row_index),
                                 ))
-                                .child(format!(
-                                    "Pending changes  ·  {} files",
-                                    app.pending.snapshot.files.len()
-                                ));
+                                .child(commit_row::working_tree())
+                                .child(div().min_w_0().truncate().child("Pending changes"))
+                                .child(
+                                    caption(app.pending.snapshot.files.len().to_string())
+                                        .px(px(6.))
+                                        .rounded_full()
+                                        .bg(rgb(palette().control))
+                                        .text_color(rgb(palette().text)),
+                                );
                         }
                         r
                     })
@@ -2820,6 +2830,10 @@ impl Desktop {
         column()
             .flex_1()
             .h_full()
+            .pl_2()
+            .pr_1()
+            .child(commit_row::heading(graph_width, compact))
+            .when(n == 0, |s| s.child(self.empty_history()))
             .child(
                 column()
                     .relative()
@@ -2833,11 +2847,17 @@ impl Desktop {
                             .absolute()
                             .top_0()
                             .bottom_0()
-                            .left(px(self.graph_width + 8.))
+                            .left(px(graph_width + 6.))
                             .w(px(5.))
                             .cursor_col_resize()
-                            .bg(rgb(palette().line))
-                            .hover(|s| s.bg(rgb(palette().accent)))
+                            .hover(|s| s.bg(rgb(palette().selected_hover)))
+                            .child(
+                                div()
+                                    .ml(px(2.))
+                                    .w(px(1.))
+                                    .h_full()
+                                    .bg(rgb(palette().inspector_line)),
+                            )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|v, _, _, cx| {
@@ -2878,7 +2898,7 @@ impl Desktop {
                 "f: " => "File",
                 _ => selected.1,
             })
-            .child(div().text_color(rgb(palette().muted)).child("▾"))
+            .child(icon("down").size(px(12.)).text_color(rgb(palette().muted)))
             .tooltip("Search field")
             .dropdown_menu(move |mut menu, _, _| {
                 for (prefix, title) in choices {
@@ -2898,8 +2918,8 @@ impl Desktop {
         div()
             .relative()
             .flex_1()
-            .min_w(px(if compact { 220. } else { 180. }))
-            .max_w(px(420.))
+            .min_w(px(if compact { 292. } else { 320. }))
+            .max_w(px(440.))
             .children(self.toolbar_bounds_probe(0))
             .child(
                 toolbar_filter(
@@ -2962,6 +2982,7 @@ impl Desktop {
             Mode::Graph => self.engine.app.details_changes.as_ref(),
         };
         let count = cs.map_or(0, |c| c.tree.visible.len());
+        let narrow = matches!(self.engine.app.mode, Mode::Diff(_)) && self.diff_sidebar < 300.;
         let error = cs.and_then(|c| c.error.clone());
         let loading = cs.is_none_or(|c| !c.loaded);
         let list = uniform_list(
@@ -2980,38 +3001,38 @@ impl Desktop {
                         let item = &cs.tree.nodes[node];
                         let selected = item.file.is_some()
                             && matches!(&v.engine.app.mode, Mode::Diff(d) if d.current == item.file);
+                        let (glyph, tone) = change_icon(item.kind);
                         let mut r = row()
                             .id(("file", node))
                             .w_full()
                             .pr_3()
-                            .h(px(30.))
+                            .h(px(34.))
+                            .gap(px(6.))
                             .pl(px(8. + visible.depth as f32 * 14.))
-                            .bg(rgb(if selected { palette().selected } else { palette().bg }))
+                            .rounded(px(7.))
+                            .overflow_hidden()
+                            .when(selected, |s| s.bg(rgb(palette().selected)))
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(palette().control)));
+                            .hover(move |s| s.bg(rgb(if selected {palette().selected_hover} else {palette().hover})));
                         if let Some(check) = cs.check_state(node) {
                             r = r.child(v.file_checkbox(node, check, cx));
                         }
-                        let prefix = if item.is_folder() {
-                            if item.expanded { "▾" } else { "▸" }
-                        } else {
-                            ""
+                        if item.is_folder() {
+                            r = r.child(icon(if item.expanded { "down" } else { "next" }).size(px(12.)).text_color(rgb(palette().muted)));
+                        }
+                        let name = match (v.matches.files, item.file) {
+                            (true, Some(file)) => v.matches.styled_filename(&cs.files[file].path, &item.name),
+                            (true, None) => v.matches.styled(item.name.clone()),
+                            _ => StyledText::new(item.name.clone()),
                         };
-                        r.child(
-                            div()
-                                .flex_1()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .child(if v.matches.files {if let Some(file)=item.file {v.matches.styled_filename(&cs.files[file].path,&item.name)}else{v.matches.styled(format!("{prefix} {}",item.name))}} else {StyledText::new(format!("{prefix} {}",item.name))}),
-                        )
+                        r.child(icon(glyph).text_color(rgb(tone)))
+                        .child(div().flex_1().min_w_0().truncate().child(name))
                         .when(!item.is_folder() || !item.expanded, |s| {
                             s.when_some(cs.node_total(node), |s, (a, r)| s.child(diff_stats(a, r)))
                         })
-                        .child(caption(
-                            item.kind
-                                .map(|k| k.letter().to_string())
-                                .unwrap_or_default(),
-                        ))
+                        .when_some(item.kind, |s, kind| {
+                            s.child(caption(kind.letter().to_string()).w(px(14.)).text_center().font_weight(FontWeight::SEMIBOLD).text_color(rgb(tone)))
+                        })
                         .on_click(cx.listener(move |v, _, window, cx| {
                             v.action(Action::File(node), window, cx)
                         }))
@@ -3032,26 +3053,55 @@ impl Desktop {
             .children(self.graph_feature_probe(0, 7))
             .child(
                 row()
-                    .p_2()
+                    .h(px(44.))
+                    .px_3()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .border_t_1()
                     .border_b_1()
-                    .border_color(rgb(palette().line))
-                    .child(div().flex_1().child(caption("FILES")))
-                    .children(self.discard_selected_button(cx))
+                    .border_color(rgb(palette().inspector_line))
+                    .child(
+                        row()
+                            .flex_1()
+                            .overflow_hidden()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child("Files"))
+                            .when_some(cs.filter(|cs| cs.loaded), |r, cs| {
+                                r.child(
+                                    caption(cs.files.len().to_string())
+                                        .px(px(6.))
+                                        .rounded_full()
+                                        .bg(rgb(palette().control)),
+                                )
+                            }),
+                    )
+                    .when(!narrow, |s| s.children(self.discard_selected_button(cx)))
                     .child(self.button("expand", "", Action::Expand(true), cx))
                     .child(self.button("collapse", "", Action::Expand(false), cx)),
             )
-            .when(loading, |s| s.child(caption("Loading files…")))
-            .when_some(error, |s, e| s.child(caption(e)))
-            .child(self.scroll_region(
-                1,
-                list,
-                Scrollbar::vertical(if matches!(self.engine.app.mode, Mode::Diff(_)) {
-                    &self.diff_files_scroll
-                } else {
-                    &self.files_scroll
-                }),
-                cx,
-            ))
+            .when(narrow, |s| s.children(self.discard_selected_button(cx)))
+            .when(loading, |s| {
+                s.child(caption("Loading files…").px_4().pt_3())
+            })
+            .when(!loading && error.is_none() && count == 0, |s| {
+                s.child(caption("No changed files").px_4().pt_3())
+            })
+            .when_some(error, |s, e| {
+                s.child(caption(e).px_4().pt_3().text_color(rgb(palette().removed)))
+            })
+            .child(
+                self.scroll_region(
+                    1,
+                    list,
+                    Scrollbar::vertical(if matches!(self.engine.app.mode, Mode::Diff(_)) {
+                        &self.diff_files_scroll
+                    } else {
+                        &self.files_scroll
+                    }),
+                    cx,
+                )
+                .mx_1()
+                .mt_1(),
+            )
             .into_any_element()
     }
     fn file_checkbox(
@@ -3115,7 +3165,7 @@ impl Desktop {
                                     bounds.origin + point(px(4.), px(7.)),
                                     size(px(8.), px(2.)),
                                 ),
-                                rgb(palette().bg),
+                                rgb(palette().on_accent),
                             ));
                         },
                     )
@@ -3136,7 +3186,7 @@ impl Desktop {
             })
             .flex_shrink_0()
             .h_full()
-            .bg(rgb(palette().bg))
+            .bg(rgb(palette().panel))
             .border_l_1()
             .border_color(rgb(palette().inspector_line))
             .relative()
@@ -3144,11 +3194,26 @@ impl Desktop {
         if !workflow && app.pending.selected {
             panel = panel.child(
                 column()
-                    .p_4()
-                    .gap_3()
+                    .px_4()
+                    .pt_2()
+                    .pb_3()
+                    .gap(px(10.))
+                    .flex_shrink_0()
                     .child(
                         row()
-                            .child(div().flex_1().text_size(px(18.)).child("Commit changes"))
+                            .child(
+                                icon("commit")
+                                    .size(px(20.))
+                                    .text_color(rgb(palette().accent)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(16.))
+                                    .child("Commit changes"),
+                            )
+                            .child(self.button("inspect-pending", "", Action::Diff, cx))
                             .child(self.ai_button(
                                 "ai-commit",
                                 "Auto-fill",
@@ -3159,19 +3224,26 @@ impl Desktop {
                     .child(
                         themed_input(&self.description)
                             .disabled(app.pending.busy)
-                            .h(px(150.)),
+                            .h(px(if compact { 100. } else { 132. })),
                     )
-                    .child(themed_input(&self.new_branch).disabled(app.pending.busy))
+                    .child(
+                        themed_input(&self.new_branch)
+                            .prefix(icon("branch-add").text_color(rgb(palette().muted)))
+                            .disabled(app.pending.busy),
+                    )
                     .child(
                         row()
-                            .child(self.button("commit", "Commit", Action::Commit, cx))
-                            .child(div().flex_1())
-                            .child(toolbar_separator())
+                            .gap_1()
                             .child(self.button("check-all", "", Action::CheckAll(true), cx))
-                            .child(self.button("uncheck-all", "", Action::CheckAll(false), cx)),
+                            .child(self.button("uncheck-all", "", Action::CheckAll(false), cx))
+                            .child(div().flex_1())
+                            .child(self.button("commit", "Commit", Action::Commit, cx)),
                     )
                     .when(!app.pending.status.is_empty(), |s| {
-                        s.child(caption(app.pending.status.clone()))
+                        s.child(
+                            caption(app.pending.status.clone())
+                                .when(app.pending.error, |s| s.text_color(rgb(palette().removed))),
+                        )
                     }),
             );
         } else if !workflow && self.selected_commits.count(app.selected_id()) > 1 {
@@ -3179,22 +3251,27 @@ impl Desktop {
         } else {
             panel = panel.child(
                 column()
-                    .h(relative(0.55))
-                    .min_h(px(240.))
+                    .h(relative(0.47))
+                    .min_h(px(214.))
                     .flex_shrink_0()
+                    .mx_3()
+                    .my_3()
+                    .rounded(px(10.))
+                    .bg(rgb(palette().bg))
+                    .border_1()
+                    .border_color(rgb(palette().inspector_line))
                     .child(
                         row()
-                            .h(px(44.))
+                            .h(px(46.))
                             .flex_shrink_0()
-                            .px_4()
+                            .pl_3()
+                            .pr_2()
+                            .gap(px(6.))
                             .border_b_1()
                             .border_color(rgb(palette().inspector_line))
-                            .child(
-                                div().flex_1().child(
-                                    caption("COMMIT DETAILS")
-                                        .text_color(rgb(palette().inspector_muted)),
-                                ),
-                            )
+                            .when(self.detail_id.is_none(), |s| {
+                                s.child(caption("Commit details"))
+                            })
                             .when_some(self.detail_id, |s, id| {
                                 s.child(requests::avatar(
                                     self.avatars.image(&id),
@@ -3206,21 +3283,36 @@ impl Desktop {
                                 ))
                                 .child(
                                     div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(
+                                            app.details
+                                                .as_ref()
+                                                .map(|d| d.author_name.clone())
+                                                .unwrap_or_default(),
+                                        ),
+                                )
+                                .child(
+                                    div()
                                         .font_family("Cascadia Mono")
-                                        .text_size(px(11.))
-                                        .text_color(rgb(palette().inspector_muted))
+                                        .text_size(px(12.))
+                                        .text_color(rgb(palette().accent))
                                         .child(id.to_hex_with_len(8).to_string()),
                                 )
-                            })
-                            .when(self.detail_id.is_some(), |s| {
-                                s.child(self.button("copy-sha1", "", Action::CopySha1, cx))
+                                .child(self.button("copy-sha1", "", Action::CopySha1, cx))
+                                .when(!workflow, |s| {
+                                    s.child(self.button("inspect-diff", "", Action::Diff, cx))
+                                })
                             }),
                     )
                     .child(
                         div()
                             .flex_1()
                             .min_h_0()
-                            .px_4()
+                            .px_3()
                             .py_3()
                             .when(self.detail_id.is_none(), |s| {
                                 s.child(caption(if app.details_id().is_some() {
@@ -3260,7 +3352,7 @@ impl Desktop {
             let width = (f32::from(window.viewport_size().width)
                 - self.sidebar_width()
                 - self.diff_sidebar
-                - 6.)
+                - 12.) // workspace margin, split handle and border
                 / if single { 1. } else { 2. }
                 - 68.;
             let started = Instant::now();
@@ -3359,9 +3451,16 @@ impl Desktop {
                             diff::Row::Separator { skipped } => row()
                                 .w_full()
                                 .h(px(24.))
-                                .child(caption(format!("··· {skipped} unchanged lines ···"))),
+                                .px_3()
+                                .bg(rgb(palette().panel))
+                                .child(
+                                    icon("collapse")
+                                        .size(px(14.))
+                                        .text_color(rgb(palette().muted)),
+                                )
+                                .child(caption(format!("{skipped} unchanged lines"))),
                             diff::Row::Message(s) => {
-                                row().w_full().h(px(24.)).child(caption(s.clone()))
+                                row().w_full().h(px(24.)).px_3().child(caption(s.clone()))
                             }
                         }
                     })
@@ -3370,7 +3469,7 @@ impl Desktop {
         )
         .track_scroll(self.diff_scroll.clone())
         .size_full();
-        column().flex_1().min_h_0().child(row().w_full().flex_shrink_0()
+        column().flex_1().min_h_0().child(row().w_full().pr_3().flex_shrink_0()
             .child(div().flex_1().min_w_0().child(self.diff_search_bar(cx)))
             .child(self.ai_button("ai-diff-summary", "Summarize all files with AI", crate::ai::Task::Summary, cx)))
             .child(row().relative().children(self.todo_probe(5))
@@ -3385,6 +3484,7 @@ impl Desktop {
                     .w(px(self.diff_sidebar))
                     .flex_shrink_0()
                     .h_full()
+                    .bg(rgb(palette().panel))
                     .child(self.files(cx)).into_any_element()
             })
             .child(
@@ -3393,7 +3493,8 @@ impl Desktop {
                     .w(px(5.))
                     .h_full()
                     .cursor_col_resize()
-                    .bg(rgb(palette().line))
+                    .bg(rgb(palette().panel))
+                    .hover(|s| s.bg(rgb(palette().selected_hover)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|v, _, _, _| v.resizing_diff = true),
@@ -3404,10 +3505,18 @@ impl Desktop {
                     .flex_1()
                     .h_full()
                     .border_l_1()
-                    .border_color(rgb(palette().line))
+                    .border_color(rgb(palette().inspector_line))
                     .child(
                         row()
-                            .p_2()
+                            .px_3()
+                            .min_h(px(44.))
+                            .border_t_1()
+                            .border_b_1()
+                            .border_color(rgb(palette().inspector_line))
+                            .when_some(view.current_change(), |s, change| {
+                                let (glyph, tone) = change_icon(Some(change.kind));
+                                s.child(icon(glyph).text_color(rgb(tone)))
+                            })
                             .flex_shrink_0()
                             .child(
                                 div()
@@ -3424,6 +3533,17 @@ impl Desktop {
                     )
                     .children(self.tools_notice())
                     .children(self.diff_search_selection())
+                    .when(n > 0 && !single_sided, |s| {
+                        s.child(
+                            row()
+                                .gap_0()
+                                .flex_shrink_0()
+                                .h(px(26.))
+                                .bg(rgb(palette().panel))
+                                .child(caption("Before").pl_3().flex_1())
+                                .child(caption("After").pl_3().flex_1()),
+                        )
+                    })
                     .when(n == 0, |s| {
                         s.child(caption(if !view.changes.loaded {
                             "Loading files…"
@@ -3435,7 +3555,7 @@ impl Desktop {
                             "Loading diff…"
                         } else {
                             "No text changes"
-                        }))
+                        }).p_4())
                     })
                     .child(
                         self.scroll_region(
@@ -3496,16 +3616,32 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let sort = self.engine.app.branches.sort;
-        Button::new(id)
-            .xsmall()
-            .ghost()
-            .selected(sort.column == column)
-            .label(if sort.column == column {
-                format!("{title} {}", if sort.descending { "↓" } else { "↑" })
-            } else {
-                title.into()
+        row()
+            .id(id)
+            .gap_1()
+            .cursor_pointer()
+            .text_size(px(12.))
+            .text_color(rgb(palette().muted))
+            .hover(|s| s.text_color(rgb(palette().text)))
+            .child(title)
+            .when(sort.column == column, |s| {
+                s.text_color(rgb(palette().text))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(
+                        icon(if sort.descending {
+                            "arrow-down"
+                        } else {
+                            "arrow-up"
+                        })
+                        .size(px(13.)),
+                    )
             })
-            .tooltip("Sort this column; click again to reverse")
+            .tooltip(|w, cx| {
+                gpui_component::tooltip::Tooltip::new(
+                    "Sort by this column. Click again to reverse.",
+                )
+                .build(w, cx)
+            })
             .on_click(
                 cx.listener(move |v, _, window, cx| {
                     v.action(Action::BranchSort(column), window, cx)
@@ -3763,6 +3899,8 @@ impl Render for Desktop {
                 .font_family("Segoe UI")
                 .text_size(px(14.))
                 .text_color(rgb(palette().text))
+                .bg(shell::backdrop())
+                .child(self.workspace_header(window, cx))
                 .child(body)
                 .child(self.status_bar(cx))
                 .children(self.status_details(cx))
@@ -3797,7 +3935,7 @@ impl Render for Desktop {
                         .min_h_0()
                         .items_start()
                         .gap_0()
-                        .child(self.graph(cx))
+                        .child(self.graph(window, cx))
                         .child(
                             div()
                                 .id("pane-divider")
@@ -4135,7 +4273,7 @@ impl Render for Desktop {
             }))
             .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, window, cx| {
                 if v.resizing_graph && e.pressed_button == Some(MouseButton::Left) {
-                    v.graph_width = (f32::from(e.position.x) - v.sidebar_width() - 8.).clamp(
+                    v.graph_width = (f32::from(e.position.x) - v.sidebar_width() - 16.).clamp(
                         28.,
                         (f32::from(window.viewport_size().width)
                             - v.sidebar_width()
@@ -4146,14 +4284,14 @@ impl Render for Desktop {
                     cx.notify();
                 }
                 if v.resizing_diff && e.pressed_button == Some(MouseButton::Left) {
-                    let width = f32::from(window.viewport_size().width) - v.sidebar_width();
+                    let width = f32::from(window.viewport_size().width) - v.sidebar_width() - 6.;
                     v.diff_sidebar = (f32::from(e.position.x) - v.sidebar_width())
                         .clamp(200., (width - 250.).clamp(200., 600.));
                     cx.notify();
                 }
                 if v.resizing && e.pressed_button == Some(MouseButton::Left) {
-                    v.pane_width =
-                        (f32::from(window.viewport_size().width - e.position.x)).clamp(320., 800.);
+                    v.pane_width = (f32::from(window.viewport_size().width - e.position.x) - 6.)
+                        .clamp(320., 800.);
                     cx.notify();
                 }
             }))
@@ -4175,43 +4313,12 @@ impl Render for Desktop {
                     v.resizing_diff = false;
                 }),
             )
-            .bg(rgb(palette().bg))
+            .bg(shell::backdrop())
             .text_color(rgb(palette().text))
             .font_family("Segoe UI")
             .text_size(px(14.))
-            .child(
-                self.workspace_body(
-                    column()
-                        .flex_1()
-                        .h_full()
-                        .child(
-                            row()
-                                .h(px(68.))
-                                .flex_shrink_0()
-                                .px_4()
-                                .border_b_1()
-                                .border_color(rgb(palette().line))
-                                .children(self.provider_icon())
-                                .child(
-                                    column()
-                                        .flex_1()
-                                        .items_start()
-                                        .overflow_hidden()
-                                        .child(self.repository_title(cx))
-                                        .child(
-                                            caption(self.engine.repository_path())
-                                                .whitespace_nowrap(),
-                                        ),
-                                )
-                                .child(self.button("explorer", "", Action::Explorer, cx))
-                                .child(self.button("terminal", "", Action::Terminal, cx)),
-                        )
-                        .child(self.tabs(cx))
-                        .child(content),
-                    window,
-                    cx,
-                ),
-            )
+            .child(self.workspace_header(window, cx))
+            .child(self.workspace_body(content, window, cx))
             .child(self.status_bar(cx))
             .children(self.status_details(cx))
             .children(dialog)
@@ -4229,9 +4336,22 @@ impl Render for Desktop {
     }
 }
 
+fn change_icon(kind: Option<diff::ChangeKind>) -> (&'static str, u32) {
+    use diff::ChangeKind;
+    match kind {
+        Some(ChangeKind::Added) => ("file-plus", palette().added),
+        Some(ChangeKind::Deleted) => ("file-minus", palette().removed),
+        Some(ChangeKind::Renamed) => ("file-rename", palette().warning),
+        Some(ChangeKind::Modified) => ("file-text", palette().remote_text),
+        None => ("folder", palette().warning),
+    }
+}
+
 fn diff_stats(added: u32, removed: u32) -> Div {
     row()
         .flex_shrink_0()
+        .gap_1()
+        .font_family("Cascadia Mono")
         .text_size(px(12.))
         .child(
             div()
@@ -4288,7 +4408,9 @@ fn diff_line(
         .overflow_hidden()
         .font_family("Cascadia Mono")
         .text_size(px(12.))
-        .bg(rgb(if changed {
+        .bg(rgb(if line.is_none() {
+            palette().panel
+        } else if changed {
             if added {
                 palette().added_bg
             } else {
@@ -4299,12 +4421,32 @@ fn diff_line(
         }))
         .child(
             div()
-                .w(px(48.))
+                .w(px(crate::desktop_scroll::GUTTER - 4.))
                 .flex_shrink_0()
-                .text_color(rgb(palette().muted))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_end()
+                .pr_1()
+                .border_l_1()
+                .border_color(rgb(palette().inspector_line))
+                .text_color(rgb(if !changed {
+                    palette().muted
+                } else if added {
+                    palette().added
+                } else {
+                    palette().removed
+                }))
                 .child(
                     line.filter(|_| offset == 0)
-                        .map(|l| format!("{:>5}", l.no))
+                        .map(|l| {
+                            let marker = match (changed, added) {
+                                (true, true) => '+',
+                                (true, false) => '−',
+                                _ => ' ',
+                            };
+                            format!("{} {marker}", l.no)
+                        })
                         .unwrap_or_default(),
                 ),
         )
@@ -4338,7 +4480,7 @@ fn graph_node_center(bounds: Bounds<Pixels>, lane: usize) -> Point<Pixels> {
     )
 }
 
-const GRAPH_NODE_RADIUS: f32 = 5.;
+const GRAPH_NODE_RADIUS: f32 = 4.5;
 
 fn paint_graph_node(center: Point<Pixels>, color: Hsla, hollow: bool, window: &mut Window) {
     let radius = px(GRAPH_NODE_RADIUS);
@@ -4348,8 +4490,8 @@ fn paint_graph_node(center: Point<Pixels>, color: Hsla, hollow: bool, window: &m
             size(radius * 2., radius * 2.),
         ),
         radius,
-        if hollow { rgba(0).into() } else { color },
-        px(if hollow { 2. } else { 1. }),
+        if hollow { rgba(0) } else { rgb(palette().bg) },
+        px(if hollow { 2. } else { 3. }),
         color,
         BorderStyle::Solid,
     ));
@@ -4566,6 +4708,8 @@ fn graph_canvas(
     flags: Vec<u8>,
     hovered: Vec<u8>,
     width: f32,
+    has_previous_row: bool,
+    has_parents: bool,
     trace: Option<graph_polish::PaintTrace>,
 ) -> impl IntoElement {
     canvas(
@@ -4596,18 +4740,34 @@ fn graph_canvas(
                     let vertical_width = px(if outline { 6. } else { 2. });
                     let horizontal_width = px(if outline { 6. } else { 2. });
                     let k = c.kind();
-                    let top = graph_connects_top(k);
-                    let bottom = matches!(
-                        k,
-                        CellKind::Vertical
-                            | CellKind::Node
-                            | CellKind::MergeNode
-                            | CellKind::Cross
-                            | CellKind::StartToRight
-                            | CellKind::StartToLeft
-                            | CellKind::JoinFromLeft
-                            | CellKind::JoinFromRight
-                    );
+                    let top = has_previous_row && graph_connects_top(k);
+                    let bottom = graph_connects_bottom(k)
+                        && (has_parents || !matches!(k, CellKind::Node | CellKind::MergeNode));
+                    // Bend single-lane turns into their node. Longer crossings
+                    // keep the straight shared segment and both hit-test lanes.
+                    let neighbor = match k {
+                        CellKind::EndFromRight | CellKind::StartToRight => i.checked_sub(1),
+                        CellKind::EndFromLeft | CellKind::StartToLeft => Some(i + 1),
+                        _ => None,
+                    };
+                    if (!outline || (highlighted && connector))
+                        && (top || bottom)
+                        && let Some(j) = neighbor
+                        && cells.get(j).is_some_and(|n| {
+                            matches!(n.kind(), CellKind::Node | CellKind::MergeNode)
+                        })
+                    {
+                        let mut turn = PathBuilder::stroke(vertical_width);
+                        turn.move_to(point(x, if top { bounds.top() } else { bounds.bottom() }));
+                        turn.curve_to(graph_node_center(bounds, j), center);
+                        if let Ok(path) = turn.build() {
+                            window.paint_path(path, color);
+                            if let Some(trace) = &trace {
+                                trace.connection();
+                            }
+                            continue;
+                        }
+                    }
                     if top && (!outline || highlighted) {
                         paint_graph_connection(
                             window,

@@ -4,7 +4,7 @@ param(
     [string]$Candidate = "$PSScriptRoot\..\target\release\git-rustle.exe",
     [switch]$RejectCompetingBuilds,
     [switch]$LightTheme,
-    [ValidateSet('black','dark','light')][string]$Theme = 'black',
+    [ValidateSet('dark','light')][string]$Theme = 'dark',
     [int]$Samples = 15,
     [switch]$NativeCandidate,
     [switch]$NativeBaseline,
@@ -14,7 +14,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($LightTheme) { $Theme = 'light' }
-if ($Theme -ne 'black' -and !$IsolatedCacheRoot) { throw 'Theme requires an isolated application-data root' }
+if ($Theme -ne 'dark' -and !$IsolatedCacheRoot) { throw 'Theme requires an isolated application-data root' }
 . "$PSScriptRoot/benchmark-processes.ps1"
 . "$PSScriptRoot/benchmark-native-process.ps1"
 $Repository = (Resolve-Path -LiteralPath $Repository).Path

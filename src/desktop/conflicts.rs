@@ -343,14 +343,14 @@ impl Desktop {
         let state = self.operations.conflicts.as_ref().unwrap();
         let (title, label, count, scroll) = if side == 0 {
             (
-                "INCOMING",
+                "Incoming",
                 &conflict.incoming_label,
                 conflict.incoming.len(),
                 state.incoming.clone(),
             )
         } else {
             (
-                "LOCAL",
+                "Local",
                 &conflict.local_label,
                 conflict.local.len(),
                 state.local.clone(),
@@ -362,8 +362,8 @@ impl Desktop {
             .min_w_0()
             .h_full()
             .border_1()
-            .border_color(rgb(palette().line))
-            .rounded_md()
+            .border_color(rgb(palette().inspector_line))
+            .rounded(px(10.))
             .overflow_hidden()
             .children(self.conflicts_probe(side))
             .child(
@@ -372,25 +372,48 @@ impl Desktop {
                     .py_2()
                     .gap_1()
                     .flex_shrink_0()
-                    .bg(rgb(palette().panel))
+                    .rounded_t(px(10.))
+                    .bg(rgb(palette().surface))
                     .child(
                         row()
                             .gap_2()
                             .child(
-                                icon(if side == 0 { "pull" } else { "branch" })
-                                    .text_color(rgb(palette().accent)),
+                                icon(if side == 0 { "pull" } else { "branch" }).text_color(rgb(
+                                    if side == 0 {
+                                        palette().remote_text
+                                    } else {
+                                        palette().accent
+                                    },
+                                )),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(px(13.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(palette().accent))
                                     .child(title),
                             )
                             .child(div().flex_1())
-                            .child(caption(count.to_string())),
+                            .child(
+                                caption(count.to_string())
+                                    .px_2()
+                                    .rounded_md()
+                                    .bg(rgb(palette().control)),
+                            ),
                     )
-                    .child(div().text_ellipsis().child(label.clone())),
+                    .child(
+                        caption(label.clone())
+                            .id(("conflict-side-label", side))
+                            .w_full()
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .tooltip({
+                                let label = label.clone();
+                                move |w, cx| {
+                                    gpui_component::tooltip::Tooltip::new(label.clone())
+                                        .build(w, cx)
+                                }
+                            }),
+                    ),
             )
             .child(
                 uniform_list(
@@ -444,8 +467,9 @@ impl Desktop {
             .max_w(relative(0.36))
             .h_full()
             .flex_shrink_0()
+            .px_2()
             .border_r_1()
-            .border_color(rgb(palette().line))
+            .border_color(rgb(palette().inspector_line))
             .children(self.conflicts_probe(2))
             .child(
                 div()
@@ -453,9 +477,9 @@ impl Desktop {
                     .px_3()
                     .py_2()
                     .flex_shrink_0()
-                    .text_size(px(11.))
-                    .text_color(rgb(palette().muted))
-                    .child("CONFLICTING FILES"),
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Conflicting files"),
             )
             .child(
                 uniform_list(
@@ -471,38 +495,28 @@ impl Desktop {
                                     let path = file.path.clone();
                                     let selected =
                                         v.conflict_selected_path() == Some(path.as_str());
-                                    row()
+                                    branch_views::branch_row(selected)
                                         .id(("conflict-file", index))
                                         .h(px(54.))
-                                        .px_3()
-                                        .gap_2()
-                                        .border_l_2()
-                                        .border_color(rgb(if selected {
-                                            palette().accent
-                                        } else {
-                                            palette().bg
-                                        }))
-                                        .bg(rgb(if selected {
-                                            palette().selected
-                                        } else {
-                                            palette().bg
-                                        }))
                                         .cursor_pointer()
-                                        .hover(|s| s.bg(rgb(palette().hover)))
                                         .child(
-                                            icon(if file.unmerged { "attention" } else { "check" })
-                                                .text_color(rgb(if file.unmerged {
-                                                    palette().accent
-                                                } else {
-                                                    palette().added
-                                                })),
+                                            icon(if file.unmerged {
+                                                "pipeline-warning"
+                                            } else {
+                                                "check"
+                                            })
+                                            .text_color(rgb(if file.unmerged {
+                                                palette().accent
+                                            } else {
+                                                palette().added
+                                            })),
                                         )
                                         .child(
                                             column()
                                                 .flex_1()
                                                 .min_w_0()
                                                 .gap_1()
-                                                .child(div().text_ellipsis().child(path.clone()))
+                                                .child(div().truncate().child(path.clone()))
                                                 .child(caption(if file.unmerged {
                                                     if !file.exists {
                                                         "Deleted · unresolved"
@@ -601,6 +615,8 @@ impl Desktop {
                     })
             };
         let mut editor = column()
+            .id("conflict-editor-scroll")
+            .overflow_y_scroll()
             .flex_1()
             .min_w_0()
             .h_full()
@@ -616,7 +632,9 @@ impl Desktop {
                         div()
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_ellipsis()
+                            .w_full()
+                            .whitespace_nowrap()
+                            .overflow_hidden()
                             .child(path.clone()),
                     )
                     .when(file.is_some_and(|f| f.unmerged && !f.exists), |s| s.child(caption("Deleted in working tree")))
@@ -736,20 +754,20 @@ impl Desktop {
                 .into_any_element();
         }
         let left = column().flex_1().min_w_0().h_full().min_h_0()
-            .child(column().p_4().gap_1().flex_shrink_0()
-                .child(row().gap_2().child(icon("attention").text_color(rgb(palette().accent)))
-                    .child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child(format!("Resolve {} conflicts", conflict.kind.to_lowercase()))))
-                .child(caption(format!("{} unresolved", conflict.files.len())))
+            .child(column().px_4().py_3().gap_1().flex_shrink_0()
+                .child(row().gap_2().child(icon("pipeline-warning").text_color(rgb(palette().accent)))
+                    .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(format!("Resolve {} conflicts", conflict.kind.to_lowercase())))
+                    .child(caption(format!("{} unresolved", conflict.files.len())).rounded_md().px_2().bg(rgb(palette().control))))
                 .when(conflict.commits_truncated, |p| p.child(caption("Commit lists are limited; select a commit to inspect its full details.")))
                 .when_some(conflict.metadata_error.clone(), |p, error| p.child(caption(error).text_color(rgb(palette().removed)))))
             .when_some(self.engine.conflict_refresh_error.clone(), |p, error| p.child(caption(format!("Automatic refresh paused: {error}")).px_4().text_color(rgb(palette().removed))))
             .when(self.engine.operation_error, |p| p.child(caption(self.engine.operation_status.clone()).px_4().text_color(rgb(palette().removed))))
-            .child(row().h(relative(0.34)).min_h(px(155.)).max_h(px(270.)).flex_shrink_0().px_4().gap_3()
+            .child(row().h(relative(0.30)).min_h(px(118.)).max_h(px(240.)).flex_shrink_0().px_4().gap_3()
                 .child(self.conflict_commit_column(0, cx)).child(self.conflict_commit_column(1, cx)))
             .child(row().flex_1().min_h_0().mt_3().border_t_1().border_color(rgb(palette().line))
                 .child(self.conflict_files(cx)).child(self.conflict_editor(cx)))
             .children(self.tools_notice())
-            .child(row().relative().h(px(64.)).w_full().flex_shrink_0().px_4().gap_2().bg(rgb(palette().panel)).border_t_1().border_color(rgb(palette().line))
+            .child(row().relative().h(px(52.)).w_full().flex_shrink_0().px_4().gap_2().bg(rgb(palette().panel)).border_t_1().border_color(rgb(palette().line))
                 .children(self.conflicts_probe(4))
                 .when(matches!(conflict.kind.as_str(), "Rebase" | "Cherry-pick" | "Revert"), |r| r.child(
                     Button::new("conflict-skip").small().ghost().label("Skip commit…").disabled(self.engine.operation_busy || self.external_merge_busy())

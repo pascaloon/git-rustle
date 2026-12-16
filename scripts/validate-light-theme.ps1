@@ -2,7 +2,7 @@
 param(
     [string]$Candidate = "$PSScriptRoot/../target/release/git-rustle.exe",
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('black','dark','light')][string]$Theme = 'light',
+    [ValidateSet('dark','light')][string]$Theme = 'light',
     [ValidateSet('1440x900','900x600')][string[]]$WindowSizes = @('1440x900','900x600'),
     [string[]]$Scenarios = @(
         'landing','graph','commit-details','commit-diff','pending','branches','settings','settings-project',

@@ -445,15 +445,21 @@ impl Desktop {
         let mut panel = column()
             .relative()
             .w(px(self.pane_width))
+            .max_w(relative(0.48))
             .flex_shrink_0()
             .h_full()
             .min_h_0()
+            .bg(rgb(palette().panel))
             .border_l_1()
             .border_color(rgb(palette().inspector_line))
             .children(self.graph_feature_probe(0, 9));
         let Some(stash) = stash else {
             return panel
-                .child(caption("No stash selected").p_4())
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(icon("stash").text_color(rgb(palette().muted)).size(px(24.)))
+                .child(caption("Select a stash to preview its changes."))
                 .into_any_element();
         };
         let apply = stash.clone();
@@ -467,129 +473,146 @@ impl Desktop {
             .and_then(|result| result.as_ref().ok())
             .map(|preview| preview.details.author_name.as_str())
             .unwrap_or("?");
-        panel =
-            panel
-                .child(
-                    row()
-                        .h(px(44.))
-                        .flex_shrink_0()
-                        .px_4()
-                        .border_b_1()
-                        .border_color(rgb(palette().inspector_line))
-                        .child(div().flex_1().child(
-                            caption("STASH DETAILS").text_color(rgb(palette().inspector_muted)),
-                        ))
-                        .child(
-                            div()
-                                .relative()
-                                .children(self.graph_feature_probe(0, 10))
-                                .child(requests::avatar(
-                                    oid.as_ref().and_then(|id| self.avatars.image(id)),
-                                    author,
-                                    28.,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .font_family("Cascadia Mono")
-                                .text_size(px(11.))
-                                .text_color(rgb(palette().inspector_muted))
-                                .child(stash.oid.chars().take(8).collect::<String>()),
-                        )
-                        .child(
-                            div()
-                                .relative()
-                                .children(self.graph_feature_probe(0, 11))
-                                .child(
-                                    Button::new("stash-copy-sha")
-                                        .small()
-                                        .ghost()
-                                        .icon(gpui_component::Icon::default().path("rustle/copy"))
-                                        .tooltip("Copy stash SHA")
-                                        .on_click(cx.listener(move |v, _, w, cx| {
-                                            v.stash_action(Action::CopySha(copy.clone()), w, cx)
-                                        })),
-                                ),
-                        ),
-                )
-                .child(
-                    row()
-                        .px_3()
-                        .py_2()
-                        .gap_2()
-                        .flex_shrink_0()
-                        .child(
-                            Button::new("selected-stash-apply")
-                                .small()
-                                .ghost()
-                                .label("Apply…")
-                                .disabled(!enabled)
-                                .tooltip("Apply changes and keep this stash")
-                                .on_click(cx.listener(move |v, _, w, cx| {
-                                    v.stash_action(Action::Apply(apply.clone()), w, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("selected-stash-pop")
-                                .small()
-                                .ghost()
-                                .label("Pop…")
-                                .disabled(!enabled)
-                                .tooltip("Remove the stash only after changes apply successfully")
-                                .on_click(cx.listener(move |v, _, w, cx| {
-                                    v.stash_action(Action::Pop(pop.clone()), w, cx)
-                                })),
-                        )
-                        .child(div().flex_1())
-                        .child(
-                            Button::new("selected-stash-delete")
-                                .small()
-                                .ghost()
-                                .icon(gpui_component::Icon::default().path("rustle/trash"))
-                                .disabled(!enabled)
-                                .tooltip(if armed {
-                                    "Confirm deleting this stash"
-                                } else {
-                                    "Delete stash — two clicks"
-                                })
-                                .when(armed, |s| s.text_color(rgb(palette().accent)))
-                                .on_click(cx.listener(move |v, _, w, cx| {
-                                    v.stash_action(Action::Delete(delete.clone()), w, cx)
-                                })),
-                        ),
-                )
-                .when(armed, |s| {
-                    s.child(
-                        caption("Click trash again to delete this stash")
-                            .px_4()
-                            .pb_2(),
+        panel = panel
+            .child(
+                row()
+                    .h(px(44.))
+                    .flex_shrink_0()
+                    .px_4()
+                    .border_b_1()
+                    .border_color(rgb(palette().inspector_line))
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(stash.selector.clone()),
                     )
-                })
-                .child(caption(stash.selector.clone()).px_4().pb_2())
-                .child(
-                    div()
-                        .h(px(240.))
-                        .flex_shrink_0()
-                        .min_h_0()
+                    .child(
+                        div()
+                            .relative()
+                            .children(self.graph_feature_probe(0, 10))
+                            .child(requests::avatar(
+                                oid.as_ref().and_then(|id| self.avatars.image(id)),
+                                author,
+                                28.,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .font_family("Cascadia Mono")
+                            .text_size(px(12.))
+                            .text_color(rgb(palette().inspector_muted))
+                            .child(stash.oid.chars().take(8).collect::<String>()),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .children(self.graph_feature_probe(0, 11))
+                            .child(
+                                Button::new("stash-copy-sha")
+                                    .small()
+                                    .ghost()
+                                    .icon(gpui_component::Icon::default().path("rustle/copy"))
+                                    .tooltip("Copy stash SHA")
+                                    .on_click(cx.listener(move |v, _, w, cx| {
+                                        v.stash_action(Action::CopySha(copy.clone()), w, cx)
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                row()
+                    .px_3()
+                    .py_2()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .child(
+                        Button::new("selected-stash-apply")
+                            .small()
+                            .primary()
+                            .label("Apply…")
+                            .disabled(!enabled)
+                            .tooltip("Apply changes and keep this stash")
+                            .on_click(cx.listener(move |v, _, w, cx| {
+                                v.stash_action(Action::Apply(apply.clone()), w, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("selected-stash-pop")
+                            .small()
+                            .label("Pop…")
+                            .disabled(!enabled)
+                            .tooltip("Remove the stash only after changes apply successfully")
+                            .on_click(cx.listener(move |v, _, w, cx| {
+                                v.stash_action(Action::Pop(pop.clone()), w, cx)
+                            })),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("selected-stash-delete")
+                            .small()
+                            .ghost()
+                            .icon(gpui_component::Icon::default().path("rustle/trash"))
+                            .disabled(!enabled)
+                            .tooltip(if armed {
+                                "Confirm deleting this stash"
+                            } else {
+                                "Delete stash — two clicks"
+                            })
+                            .when(armed, |s| {
+                                s.text_color(rgb(palette().removed))
+                                    .bg(rgb(palette().removed_bg))
+                            })
+                            .on_click(cx.listener(move |v, _, w, cx| {
+                                v.stash_action(Action::Delete(delete.clone()), w, cx)
+                            })),
+                    ),
+            )
+            .when(armed, |s| {
+                s.child(
+                    caption("Click trash again to delete this stash")
+                        .text_color(rgb(palette().removed))
                         .px_4()
-                        .py_3()
-                        .when_some(self.stashes.detail_text.as_ref(), |s, text| {
-                            s.child(text.clone())
-                        })
-                        .when(self.stashes.detail_text.is_none(), |s| {
-                            s.child(caption("Loading stash details…"))
-                        }),
+                        .pb_2(),
                 )
-                .child(
-                    row()
-                        .px_4()
-                        .py_2()
-                        .flex_shrink_0()
-                        .border_t_1()
-                        .border_b_1()
-                        .border_color(rgb(palette().inspector_line))
-                        .child(caption("FILES")),
-                );
+            })
+            .child(
+                div()
+                    .h(px(168.))
+                    .max_h(relative(0.32))
+                    .flex_shrink_0()
+                    .mx_3()
+                    .mb_3()
+                    .p_3()
+                    .rounded_lg()
+                    .bg(rgb(palette().surface))
+                    .border_1()
+                    .border_color(rgb(palette().inspector_line))
+                    .when_some(self.stashes.detail_text.as_ref(), |s, text| {
+                        s.child(text.clone())
+                    })
+                    .when(self.stashes.detail_text.is_none(), |s| {
+                        s.child(caption("Loading stash details…"))
+                    }),
+            )
+            .child(
+                row()
+                    .px_4()
+                    .py_2()
+                    .flex_shrink_0()
+                    .border_t_1()
+                    .border_b_1()
+                    .border_color(rgb(palette().inspector_line))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Changed files"),
+                    )
+                    .when_some(preview.and_then(|r| r.as_ref().ok()), |r, p| {
+                        r.child(caption(p.changes.files.len().to_string()))
+                    }),
+            );
         match preview {
             Some(Ok(preview)) if !preview.changes.files.is_empty() => {
                 let oid = stash.oid.clone();
@@ -619,7 +642,15 @@ impl Desktop {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(rgb(palette().hover)))
                                     .children(v.graph_feature_probe(0, 8))
-                                    .child(caption(change.kind.letter().to_string()))
+                                    .child(
+                                        caption(change.kind.letter().to_string())
+                                            .font_family("Cascadia Mono")
+                                            .text_color(rgb(match change.kind.letter() {
+                                                'A' => palette().added,
+                                                'D' => palette().removed,
+                                                _ => palette().warning,
+                                            })),
+                                    )
                                     .child(
                                         div()
                                             .flex_1()
@@ -672,23 +703,13 @@ impl Desktop {
                         let stash = &v.stashes.entries[row_index];
                         let select = stash.clone();
                         let selected = v.stashes.selected.as_deref() == Some(&stash.oid);
-                        let line = row()
+                        let line = branch_views::branch_row(selected)
                             .id(("stash-row", row_index))
                             .relative()
-                            .w_full()
-                            .h(px(40.))
-                            .px_3()
-                            .gap_2()
                             .children(v.todo_stash_probe(row_index, 0))
                             .children(v.todo_stash_probe(row_index, 1))
                             .children(v.todo_stash_probe(row_index, 2))
-                            .bg(rgb(if selected {
-                                palette().selected
-                            } else {
-                                palette().bg
-                            }))
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(palette().hover)))
                             .child(icon("stash").text_color(rgb(if selected {
                                 palette().accent
                             } else {
@@ -701,9 +722,17 @@ impl Desktop {
                                     .truncate()
                                     .child(stash.subject.clone()),
                             )
-                            .child(caption(stash.selector.clone()).flex_shrink_0())
+                            .child(
+                                caption(stash.selector.clone())
+                                    .px_2()
+                                    .py(px(2.))
+                                    .rounded_md()
+                                    .bg(rgb(palette().control))
+                                    .flex_shrink_0(),
+                            )
                             .child(
                                 caption(stash.oid.chars().take(7).collect::<String>())
+                                    .font_family("Cascadia Mono")
                                     .flex_shrink_0(),
                             )
                             .on_click(cx.listener(move |v, _, w, cx| {
@@ -726,15 +755,19 @@ impl Desktop {
                 .border_color(rgb(palette().line))
                 .child(
                     row()
-                        .h(px(44.))
-                        .px_3()
+                        .h(px(50.))
+                        .flex_shrink_0()
+                        .border_b_1()
+                        .border_color(rgb(palette().inspector_line))
+                        .px_4()
                         .gap_2()
                         .child(section_heading("stash", "Stashes"))
-                        .child(caption(self.stashes.entries.len().to_string()))
+                        .child(caption(self.stashes.entries.len().to_string()).px_2().rounded_md().bg(rgb(palette().control)))
                         .child(div().flex_1())
                         .child(
                             Button::new("new-stash")
-                                .xsmall()
+                                .small()
+                                .label("New stash")
                                 .ghost()
                                 .icon(gpui_component::Icon::default().path("rustle/plus")).tooltip("New stash")
                                 .disabled(!can_create)
@@ -761,6 +794,10 @@ impl Desktop {
                     s.child(
                         column()
                             .p_3()
+                            .mx_2()
+                            .mt_2()
+                            .rounded_lg()
+                            .bg(rgb(palette().panel))
                             .gap_2()
                             .child(
                                 themed_input(self.stashes.name.as_ref().unwrap())
@@ -772,6 +809,7 @@ impl Desktop {
                                     .child(
                                         Button::new("save-stash")
                                             .small()
+                                            .primary()
                                             .label("Stash changes").tooltip("Save staged, unstaged and untracked files in a stash")
                                             .disabled(!can_create)
                                             .on_click(cx.listener(|v, _, w, cx| {
@@ -795,14 +833,18 @@ impl Desktop {
                 })
                 .when(self.stashes.entries.is_empty(), |s| {
                     s.child(
-                        caption(if self.stashes.requested {
-                            "Loading stashes…"
-                        } else if self.stashes.error.is_some() {
-                            "Use global Refresh to try again."
-                        } else {
-                            "No saved changes yet"
-                        })
-                        .p_3(),
+                        column().items_center().pt_6().gap_2()
+                            .child(icon("stash").size(px(28.)).text_color(rgb(palette().colors[2])))
+                            .child(if self.stashes.requested {
+                                "Loading stashes…"
+                            } else if self.stashes.error.is_some() {
+                                "Refresh to try again."
+                            } else {
+                                "No saved changes yet"
+                            })
+                            .when(!self.stashes.requested && self.stashes.error.is_none(), |s| s.child(
+                                caption("Use New stash to set aside local changes without committing them.")
+                            ))
                     )
                 })
                 .child(
@@ -816,6 +858,8 @@ impl Desktop {
                                 .flex_1()
                                 .min_w_0()
                                 .h_full()
+                                .px_2()
+                                .pt_1()
                                 .children(self.todo_probe(14))
                                 .child(list),
                         )
@@ -823,7 +867,7 @@ impl Desktop {
                             Scrollbar::vertical(&self.stashes.scroll)
                                 .scrollbar_show(ScrollbarShow::Always),
                         )
-                        .child(self.stash_inspector(enabled, cx)),
+                        .when(!self.stashes.entries.is_empty(), |r| r.child(self.stash_inspector(enabled, cx))),
                 )
                 .into_any_element(),
         )

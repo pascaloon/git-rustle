@@ -287,6 +287,7 @@ impl Desktop {
                                 let collapsed =
                                     v.cleanup.collapsed.contains(&format!("{slot}:{path}"));
                                 branch_views::branch_row(false)
+                                    .h(px(40.))
                                     .pl(px(16. + depth as f32 * 18.))
                                     .gap_2()
                                     .child(
@@ -344,7 +345,7 @@ impl Desktop {
                                                 )
                                             }),
                                     )
-                                    .child(icon("folder").text_color(rgb(palette().muted)))
+                                    .child(icon("folder").text_color(rgb(palette().accent)))
                                     .child(div().flex_1().min_w_0().truncate().child(label))
                                     .child(caption(format!("{checked}/{total}")).flex_shrink_0())
                                     .into_any_element()
@@ -357,7 +358,8 @@ impl Desktop {
                                 let entry =
                                     &v.cleanup.analysis.as_ref().unwrap().candidates[candidate];
                                 let key = candidate_key(entry);
-                                branch_views::branch_row(false)
+                                branch_views::branch_row(v.cleanup.selected.contains(&key))
+                                    .h(px(40.))
                                     .relative()
                                     .gap_2()
                                     .pl(px(48. + depth as f32 * 18.))
@@ -385,10 +387,18 @@ impl Desktop {
                                         .text_color(rgb(palette().muted)),
                                     )
                                     .child(div().flex_1().min_w_0().truncate().child(label))
-                                    .when(entry.protected, |r| r.child(caption("Protected")))
+                                    .when(entry.protected, |r| {
+                                        r.child(
+                                            caption("Protected")
+                                                .px_2()
+                                                .rounded_md()
+                                                .bg(rgb(palette().control)),
+                                        )
+                                    })
                                     .child(
                                         div()
-                                            .w(px(125.))
+                                            .w(px(160.))
+                                            .text_size(px(13.))
                                             .flex_shrink_0()
                                             .truncate()
                                             .text_color(rgb(palette().muted))
@@ -423,11 +433,13 @@ impl Desktop {
             .when(!collapsed, |s| s.flex_1())
             .flex_shrink_0()
             .min_h_0()
-            .border_t_1()
-            .border_color(rgb(palette().line))
+            .mt(px(2.))
             .child(
                 row()
-                    .h(px(28.))
+                    .h(px(29.))
+                    .border_t_1()
+                    .border_color(rgb(palette().inspector_line))
+                    .bg(rgb(palette().panel))
                     .flex_shrink_0()
                     .px_4()
                     .gap_2()
@@ -463,7 +475,12 @@ impl Desktop {
                                 v.cleanup_action(Action::ToggleSection(section), w, cx)
                             })),
                     )
-                    .child(caption(format!("{selected}/{eligible} selected")))
+                    .child(
+                        caption(format!("{selected} of {eligible} selected"))
+                            .px_2()
+                            .rounded_md()
+                            .bg(rgb(palette().control)),
+                    )
                     .child(div().flex_1())
                     .child(
                         Button::new(SharedString::from(format!("cleanup-select-all-{slot}")))
@@ -491,6 +508,7 @@ impl Desktop {
             .when(!collapsed, |s| {
                 s.child(
                     self.scroll_region(3 + slot, list, Scrollbar::vertical(scroll), cx)
+                        .mx_2()
                         .children(self.branch_cleanup_probe(11 + slot)),
                 )
             })
@@ -501,15 +519,15 @@ impl Desktop {
             self.cleanup.loading || self.engine.operation_busy || self.engine.repository_edit_busy;
         let analysis = self.cleanup.analysis.as_ref();
         column().relative().children(self.branch_cleanup_probe(3)).flex_1().min_h_0()
-            .child(row().h(px(32.)).flex_shrink_0().px_4().gap_3().child(icon("broom")).child("Cleanup").child(help_icon("cleanup-help", "Only local references are removed; server branches stay intact. Fetched-only references are preselected. Checked-out branches are excluded.")).child(div().flex_1())
+            .child(row().h(px(38.)).flex_shrink_0().px_4().gap_2().child(section_heading("broom", "Cleanup")).child(help_icon("cleanup-help", "Only local references are removed; server branches stay intact. Fetched-only references are preselected. Checked-out branches are excluded.")).child(div().flex_1())
                 .child(Button::new("cleanup-analyze").small().ghost().icon(gpui_component::Icon::default().path("rustle/refresh")).tooltip("Refresh cleanup analysis").disabled(busy)
                     .on_click(cx.listener(|v, _, w, cx| v.cleanup_action(Action::Analyze, w, cx))))
                 .child(Button::new("cleanup-optimize").small().ghost().label("Optimize storage…").disabled(busy)
                     .on_click(cx.listener(|v, _, w, cx| v.cleanup_action(Action::Optimize, w, cx)))))
-            .child(column().px_4().pb_1().gap_1()
-                .child(caption(analysis.map(|a|format!("{} candidates · {} protected · {} KiB",a.candidates.len(),a.excluded_worktrees,a.storage_kib)).unwrap_or_else(||"Local references".into())).h(px(16.)).line_height(px(16.)).flex_shrink_0().whitespace_nowrap().truncate())
+            .child(column().px_4().pb_2().gap_1()
+                .child(caption(analysis.map(|a|format!("{} candidates · {} protected · {} KiB",a.candidates.len(),a.excluded_worktrees,a.storage_kib)).unwrap_or_else(||"Local references".into())).w_full().h(px(16.)).line_height(px(16.)).flex_shrink_0().whitespace_nowrap().overflow_hidden())
                 .when(analysis.is_some_and(|a| !a.warnings.is_empty()), |s| s
-                    .child(caption(format!("{} analysis warning(s)", analysis.unwrap().warnings.len())))
+                    .child(caption(format!("{} analysis warning(s)", analysis.unwrap().warnings.len())).text_color(rgb(palette().warning)))
                     .child(column().id("cleanup-warnings").max_h(px(96.)).overflow_y_scroll()
                         .children(analysis.into_iter().flat_map(|a| &a.warnings).cloned().map(caption)))))
             .when(self.cleanup.loading, |s| s.child(row().px_4().py_3().child(gpui_component::spinner::Spinner::new().small()).child("Analyzing cleanup…")))
@@ -519,12 +537,13 @@ impl Desktop {
             .child(self.cleanup_section(Section::OldLocal, cx))
             .child(self.cleanup_section(Section::MissingServer, cx))
             .when(self.cleanup.collapsed_sections.len() == 4, |s| s.child(div().flex_1().min_h_0()))
-            .child(row().relative().children(self.branch_cleanup_probe(15)).h(px(30.)).flex_shrink_0().px_4().gap_2().border_t_1().border_color(rgb(palette().line))
+            .child(row().relative().children(self.branch_cleanup_probe(15)).mt(px(2.)).h(px(30.)).flex_shrink_0().px_4().gap_2().border_t_1().border_color(rgb(palette().line))
                 .child(Checkbox::new("cleanup-remove-tags").checked(self.cleanup.remove_tags)
                     .label("Remove local tags unique to selected branches")
                     .disabled(busy)
                     .on_click(cx.listener(|v, checked: &bool, w, cx| v.cleanup_action(Action::RemoveTags(*checked), w, cx)))))
-            .child(row().relative().children(self.branch_cleanup_probe(9)).h(px(40.)).flex_shrink_0().px_4().gap_2().border_t_1().border_color(rgb(palette().line))
+            .child(row().relative().children(self.branch_cleanup_probe(9)).mt(px(2.)).h(px(42.)).flex_shrink_0().px_4().gap_2().bg(rgb(palette().panel)).border_t_1().border_color(rgb(palette().inspector_line))
+                .child(caption("Server branches stay intact."))
                 .child(div().flex_1())
                 .child(Button::new("cleanup-review").small().primary().label(format!("Review selected ({})…", self.cleanup.selected.len())).disabled(busy || self.cleanup.selected.is_empty())
                     .on_click(cx.listener(|v, _, w, cx| v.cleanup_action(Action::Review, w, cx)))))

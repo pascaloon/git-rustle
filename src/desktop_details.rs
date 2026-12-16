@@ -25,9 +25,9 @@ pub fn document(details: &CommitDetails) -> Document {
     doc.push(
         TextRole::Label,
         if same_identity {
-            "AUTHOR & COMMITTER"
+            "Author and committer"
         } else {
-            "AUTHOR"
+            "Author"
         },
     );
     doc.push(TextRole::Value, &details.author_name);
@@ -41,7 +41,7 @@ pub fn document(details: &CommitDetails) -> Document {
         doc.push(TextRole::Muted, &authored);
     }
     if !same_identity {
-        doc.push(TextRole::Label, "COMMITTER");
+        doc.push(TextRole::Label, "Committer");
         doc.push(TextRole::Value, &details.committer_name);
         doc.push(TextRole::Muted, &details.committer_email);
         doc.push(TextRole::Muted, &committed);
@@ -80,7 +80,7 @@ mod tests {
         identical.committer_email = identical.author_email.clone();
         identical.commit_time = identical.author_time;
         identical.commit_offset = identical.author_offset;
-        assert!(document(&identical).text.contains("AUTHOR & COMMITTER"));
+        assert!(document(&identical).text.contains("Author and committer"));
         identical.commit_time += 600;
         let doc = document(&identical);
         assert!(doc.text.contains("Authored   1970-01-01 00:00 +0000"));

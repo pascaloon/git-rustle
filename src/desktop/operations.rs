@@ -759,9 +759,12 @@ impl Desktop {
             .gap_4();
         if let Some(Tab::Rebase) = self.operations.tab {
             content = content.child(
-                row()
-                    .child(icon("graph"))
-                    .child(div().text_size(px(22.)).child("Interactive rebase")),
+                row().child(icon("graph")).child(
+                    div()
+                        .text_size(px(19.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Interactive rebase"),
+                ),
             );
             if self.engine.operations.interactive_rebase {
                 content = content
@@ -858,17 +861,18 @@ impl Desktop {
         .min_h_0()
         .h_full()
         .track_scroll(self.operations.plan_scroll.clone());
-        column().flex_1().size_full().p_6().gap_4().overflow_hidden()
+        column().flex_1().size_full().p_4().gap_3().overflow_hidden()
             .child(column().flex_shrink_0().gap_2()
                 .child(row().gap_3().child(icon("graph").text_color(rgb(palette().accent)))
-                    .child(div().text_size(px(22.)).child("Interactive rebase"))
+                    .child(div().text_size(px(19.)).font_weight(FontWeight::SEMIBOLD).child("Interactive rebase"))
                     .child(help_icon("rebase-help", "Choose an action for each commit and use the arrows to change replay order. History changes only after review and confirmation."))
                     .child(div().flex_1())
                     .child(caption(plan.map(|p| format!("{}  /  onto {}", p.branch, &p.base[..12.min(p.base.len())])).unwrap_or_default()).truncate()))
                 )
-            .child(column().flex_1().border_1().border_color(rgb(palette().line)).rounded_lg().overflow_hidden()
-                .child(row().flex_shrink_0().h(px(38.)).px_4().bg(rgb(palette().control))
-                    .child(caption("REPLAY ORDER · OLDEST FIRST"))
+            .child(column().flex_1().border_1().border_color(rgb(palette().inspector_line)).rounded(px(10.)).overflow_hidden()
+                .child(row().flex_shrink_0().h(px(36.)).px_4().bg(rgb(palette().panel))
+                    .child(icon("list").text_color(rgb(palette().muted)))
+                    .child(caption("Replay order · oldest first"))
                     .child(div().flex_1())
                     .child(caption(format!("{count} commits"))))
                 .child(row().flex_1().min_h_0().gap_0().child(list)
@@ -878,7 +882,7 @@ impl Desktop {
                     .child(div().flex_1())
                     .when(!valid, |r| r.child(div().text_size(px(12.)).text_color(rgb(palette().removed)).child(format!("Fix {} plan issue(s) before continuing", self.operations.draft.errors)))))
                 .child(row()
-                    .child(Button::new("reset-rebase").small().ghost().label("Reset plan").disabled(!enabled)
+                    .child(Button::new("reset-rebase").small().ghost().icon(gpui_component::Icon::default().path("rustle/undo")).label("Reset plan").disabled(!enabled)
                         .on_click(cx.listener(|v, _, window, cx| v.operation_action(Action::ResetPlan, window, cx))))
                     .child(div().flex_1())
                     .child(self.op_button("close-plan", "Discard plan", Action::ClosePlan, cx))
@@ -971,23 +975,24 @@ impl Desktop {
             .id(("rebase-row", key))
             .relative()
             .w_full()
-            .h(px(92.))
+            .h(px(76.))
             .px_4()
-            .gap_4()
+            .gap_3()
             .border_b_1()
             .border_color(rgb(palette().inspector_line))
             .bg(rgb(if entry.error.is_some() {
                 palette().removed_bg
             } else {
-                palette().panel
+                palette().surface
             }))
             .child(
                 div()
                     .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(2.))
+                    .left(px(5.))
+                    .top(px(22.))
+                    .bottom(px(22.))
+                    .rounded_full()
+                    .w(px(3.))
                     .bg(rgb(color)),
             )
             .child(
@@ -1166,7 +1171,32 @@ impl Desktop {
                 .gap_4()
                 .child(
                     row()
-                        .child(div().flex_1().text_size(px(22.)).child(title))
+                        .child(
+                            icon(match dialog {
+                                Dialog::Create => "branch-add",
+                                Dialog::CreateTag => "tag",
+                                Dialog::Delete => "trash",
+                                Dialog::Reset => "undo",
+                                Dialog::Push => "push",
+                                Dialog::Rebase | Dialog::Plan | Dialog::Merge => "graph",
+                                Dialog::Rename => "branch",
+                            })
+                            .size(px(20.))
+                            .text_color(rgb(
+                                if dialog == Dialog::Delete {
+                                    palette().removed
+                                } else {
+                                    palette().accent
+                                },
+                            )),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(20.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title),
+                        )
                         .when(!detail.is_empty(), |r| {
                             r.child(help_icon("operation-help", detail))
                         }),
@@ -1203,8 +1233,8 @@ impl Desktop {
                             column()
                                 .p_3()
                                 .gap_2()
-                                .bg(rgb(palette().control))
-                                .rounded_md()
+                                .bg(rgb(palette().panel))
+                                .rounded_lg()
                                 .child(format!(
                                     "{}  →  {}/{}",
                                     push.local_branch, push.remote, push.branch
@@ -1213,7 +1243,7 @@ impl Desktop {
                     if push.risk != PushRisk::Trivial {
                         body = body.child(push.explanation.clone());
                     }
-                    body = body.child(caption("clears undo history"));
+                    body = body.child(caption("Pushing clears undo history."));
                 } else {
                     body = body.child(row().child(icon("shield-alert").size(px(32.)).text_color(rgb(palette().removed))).child("Could not verify this push"))
                         .child(self.engine.operation_status.clone()).child(caption("No push was sent. Check your remote and authentication, then try again."));
@@ -1222,6 +1252,10 @@ impl Desktop {
                 if !matches!(dialog, Dialog::Merge | Dialog::Rebase | Dialog::Plan) {
                     body = body.child(
                         row()
+                            .rounded_lg()
+                            .px_3()
+                            .py_2()
+                            .bg(rgb(palette().panel))
                             .child(icon(if dialog == Dialog::CreateTag {
                                 "tag"
                             } else {
@@ -1304,11 +1338,11 @@ impl Desktop {
                         column()
                             .p_3()
                             .gap_2()
-                            .rounded_md()
-                            .bg(rgb(palette().control))
-                            .child(caption("TARGET"))
+                            .rounded_lg()
+                            .bg(rgb(palette().panel))
+                            .child(caption("Target"))
                             .child(op.label.clone())
-                            .child(caption("CURRENT BRANCH"))
+                            .child(caption("Current branch"))
                             .child(op.current_branch.clone()),
                     );
                 }
@@ -1334,95 +1368,69 @@ impl Desktop {
                     }
                     _ => true,
                 };
-            body = body.child(
-                dialog_actions()
-                    .child(self.op_button("dialog-cancel", "Cancel", Action::Cancel, cx))
-                    .child(
-                        div()
-                            .id("dialog-submit")
-                            .px_4()
-                            .py_2()
-                            .rounded_md()
-                            .bg(rgb(if enabled {
-                                palette().accent
-                            } else {
-                                palette().control
-                            }))
-                            .text_color(rgb(if enabled {
-                                palette().bg
-                            } else {
-                                palette().muted
-                            }))
-                            .child(submit)
-                            .when(enabled, |s| {
-                                s.cursor_pointer()
-                                    .hover(|s| s.opacity(0.85))
-                                    .on_click(cx.listener(|v, _, w, cx| {
-                                        v.operation_action(Action::Submit, w, cx)
-                                    }))
-                            }),
-                    ),
-            );
+            body =
+                body.child(
+                    dialog_actions()
+                        .child(self.op_button("dialog-cancel", "Cancel", Action::Cancel, cx))
+                        .child(
+                            Button::new("dialog-submit")
+                                .primary()
+                                .label(submit)
+                                .disabled(!enabled)
+                                .on_click(cx.listener(|v, _, w, cx| {
+                                    v.operation_action(Action::Submit, w, cx)
+                                })),
+                        ),
+                );
             return Some(dialog_overlay(body).into_any_element());
         }
         if let Some((_, text)) = &self.operations.confirmation {
             return Some(
-                column()
-                    .absolute()
-                    .inset_0()
-                    .items_center()
-                    .justify_center()
-                    .bg(rgba(0x00000099))
-                    .occlude()
-                    .child(
-                        column()
-                            .relative()
-                            .children(self.todo_probe(7))
-                            .children(self.branch_cleanup_probe(6))
-                            .children(self.graph_context_probe(4))
-                            .children(self.conflicts_probe(9))
-                            .w(px(600.))
-                            .p_6()
-                            .gap_4()
-                            .rounded_lg()
-                            .bg(rgb(palette().panel))
-                            .border_1()
-                            .border_color(rgb(palette().line))
-                            .child(div().text_size(px(20.)).child("Review Git operation"))
-                            .child(
-                                div()
-                                    .id("operation-review-references")
-                                    .max_h(px(360.))
-                                    .overflow_y_scroll()
-                                    .child(text.clone()),
-                            )
-                            .child(
-                                dialog_actions()
-                                    .child(self.op_button(
-                                        "operation-cancel",
-                                        "Cancel",
-                                        Action::Cancel,
-                                        cx,
-                                    ))
-                                    .child(
-                                        Button::new("operation-confirm")
-                                            .primary()
-                                            .label("Confirm")
-                                            .disabled(
-                                                self.engine.operation_busy
-                                                    || self.engine.repository_edit_busy
-                                                    || self.engine.app.pending.busy
-                                                    || self.engine.app.branches.busy
-                                                    || self.engine.app.settings.saving
-                                                    || self.external_merge_busy(),
-                                            )
-                                            .on_click(cx.listener(|v, _, w, cx| {
-                                                v.operation_action(Action::Confirm, w, cx)
-                                            })),
-                                    ),
-                            ),
-                    )
-                    .into_any_element(),
+                dialog_overlay(
+                    dialog_body("Review Git operation")
+                        .relative()
+                        .children(self.todo_probe(7))
+                        .children(self.branch_cleanup_probe(6))
+                        .children(self.graph_context_probe(4))
+                        .children(self.conflicts_probe(9))
+                        .child(
+                            div()
+                                .id("operation-review-references")
+                                .max_h(px(320.))
+                                .min_h_0()
+                                .rounded_lg()
+                                .p_3()
+                                .bg(rgb(palette().panel))
+                                .overflow_y_scroll()
+                                .child(text.clone()),
+                        )
+                        .child(
+                            dialog_actions()
+                                .child(self.op_button(
+                                    "operation-cancel",
+                                    "Cancel",
+                                    Action::Cancel,
+                                    cx,
+                                ))
+                                .child(
+                                    Button::new("operation-confirm")
+                                        .primary()
+                                        .label("Confirm")
+                                        .disabled(
+                                            self.engine.operation_busy
+                                                || self.engine.repository_edit_busy
+                                                || self.engine.app.pending.busy
+                                                || self.engine.app.branches.busy
+                                                || self.engine.app.settings.saving
+                                                || self.external_merge_busy(),
+                                        )
+                                        .on_click(cx.listener(|v, _, w, cx| {
+                                            v.operation_action(Action::Confirm, w, cx)
+                                        })),
+                                ),
+                        ),
+                )
+                .into_any_element(),
             );
         }
         if self.status_panel != Some(status::Panel::History) {

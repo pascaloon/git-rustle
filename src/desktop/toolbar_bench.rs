@@ -309,8 +309,16 @@ impl Desktop {
                 cx.notify();
                 return;
             }
-            assert!(bounds.size.height >= px(30.) && bounds.size.width >= px(30.));
-            assert!(bounds.left() >= px(0.) && bounds.right() <= search.left());
+            // GPUI snaps each edge to the display grid. A 30px control at
+            // 125% scale occupies either 37 or 38 physical pixels.
+            let scale = window.scale_factor();
+            let minimum = px((30. * scale).floor() / scale);
+            assert!(
+                bounds.size.height >= minimum && bounds.size.width >= minimum,
+                "toolbar action group {bounds:?} at scale {scale}"
+            );
+            assert!(bounds.left() >= px(0.) && bounds.right() <= count.left());
+            assert!(bounds.top() >= search.bottom());
             groups.push(*bounds);
         }
         assert!(
@@ -357,7 +365,8 @@ impl Desktop {
             }
         }
         assert!(search.size.width >= px(180.));
-        assert!(search.right() <= count.left());
+        assert!(search.bottom() <= count.top());
+        assert!(search.left() >= px(0.) && search.right() <= window.viewport_size().width);
         assert!(
             count.right() <= window.viewport_size().width,
             "context={context} phase={} search={search:?} count={count:?} viewport={:?}",

@@ -1,16 +1,90 @@
-//! The same actions drive the General theme segments and unattended checks.
+//! The same actions drive the General theme previews and unattended checks.
 use super::*;
 use crate::appearance::ThemeChoice;
 
 type SegmentPaint = (Bounds<Pixels>, bool);
 const TRANSITIONS: [ThemeChoice; 6] = [
-    ThemeChoice::Dark,
-    ThemeChoice::Light,
-    ThemeChoice::Black,
     ThemeChoice::Light,
     ThemeChoice::Dark,
-    ThemeChoice::Black,
+    ThemeChoice::Light,
+    ThemeChoice::Dark,
+    ThemeChoice::Light,
+    ThemeChoice::Dark,
 ];
+
+// Use the same palettes as the real window so the preview tracks theme edits.
+fn theme_preview(choice: ThemeChoice) -> Div {
+    let colors = match choice {
+        ThemeChoice::Dark => &crate::desktop_theme::DARK,
+        ThemeChoice::Light => &crate::desktop_theme::LIGHT,
+    };
+    let line = |width, color| div().w(px(width)).h(px(3.)).rounded_full().bg(rgb(color));
+    row()
+        .w_full()
+        .h(px(60.))
+        .gap_1()
+        .p_1()
+        .bg(rgb(colors.chrome))
+        .child(
+            column()
+                .w(px(24.))
+                .gap_1()
+                .h_full()
+                .pt_1()
+                .pl_1()
+                .child(line(13., colors.muted))
+                .child(line(17., colors.accent))
+                .child(line(11., colors.muted)),
+        )
+        .child(
+            column()
+                .flex_1()
+                .h_full()
+                .p_1()
+                .gap_1()
+                .rounded(px(4.))
+                .bg(rgb(colors.surface))
+                .child(
+                    row()
+                        .h(px(11.))
+                        .px_1()
+                        .gap_1()
+                        .rounded(px(3.))
+                        .bg(rgb(colors.selected))
+                        .child(div().size(px(4.)).rounded_full().bg(rgb(colors.accent)))
+                        .child(line(36., colors.text)),
+                )
+                .child(
+                    row()
+                        .pl_1()
+                        .gap_1()
+                        .child(
+                            div()
+                                .size(px(4.))
+                                .rounded_full()
+                                .bg(rgb(colors.remote_text)),
+                        )
+                        .child(line(26., colors.muted)),
+                )
+                .child(
+                    row()
+                        .pl_1()
+                        .gap_1()
+                        .child(div().size(px(4.)).rounded_full().bg(rgb(colors.muted)))
+                        .child(line(31., colors.muted)),
+                )
+                .child(div().flex_1())
+                .child(
+                    row().justify_end().child(
+                        div()
+                            .w(px(19.))
+                            .h(px(7.))
+                            .rounded(px(3.))
+                            .bg(rgb(colors.accent)),
+                    ),
+                ),
+        )
+}
 
 #[derive(Default)]
 pub(super) struct State {
@@ -21,7 +95,7 @@ pub(super) struct State {
     started: Option<Instant>,
     samples: Vec<f64>,
     bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
-    segments: std::rc::Rc<std::cell::Cell<[Option<SegmentPaint>; 3]>>,
+    segments: std::rc::Rc<std::cell::Cell<[Option<SegmentPaint>; ThemeChoice::ALL.len()]>>,
 }
 
 impl Desktop {
@@ -57,6 +131,9 @@ impl Desktop {
             return;
         }
         self.appearance.busy = true;
+        if self.notice == self.appearance.error {
+            self.notice.clear();
+        }
         self.appearance.error.clear();
         crate::desktop_theme::apply(theme, cx);
         window.refresh();
@@ -70,6 +147,13 @@ impl Desktop {
                 v.appearance.busy = false;
                 if let Err(error) = result {
                     crate::desktop_theme::apply(previous, cx);
+                    // The title bar can switch themes while the settings card is hidden.
+                    if v.notice.is_empty()
+                        && !(v.engine.app.settings.open
+                            && v.engine.app.settings.page == crate::settings::GENERAL_PAGE)
+                    {
+                        v.notice.clone_from(&error);
+                    }
                     v.appearance.error = error;
                 }
                 cx.notify();
@@ -79,71 +163,110 @@ impl Desktop {
         cx.notify();
     }
 
+    fn theme_tile(&self, index: usize, choice: ThemeChoice, cx: &Context<Self>) -> Stateful<Div> {
+        let scenario = self.scenario.as_deref() == Some("theme-toggle");
+        let active = choice == current_theme();
+        let colors = palette();
+        column()
+            .id(("appearance-theme", index))
+            .relative()
+            .flex_shrink_0()
+            .w(px(112.))
+            .rounded(px(9.))
+            .overflow_hidden()
+            .border_2()
+            .border_color(rgb(if active { colors.accent } else { colors.line }))
+            .bg(rgb(if active {
+                colors.selected
+            } else {
+                colors.surface
+            }))
+            .child(theme_preview(choice))
+            .child(
+                row()
+                    .h(px(28.))
+                    .w_full()
+                    .gap_1()
+                    .justify_center()
+                    .text_size(px(13.))
+                    .child(
+                        icon(if choice == ThemeChoice::Light {
+                            "sun"
+                        } else {
+                            "moon"
+                        })
+                        .size(px(14.))
+                        .text_color(rgb(if active {
+                            colors.accent
+                        } else {
+                            colors.muted
+                        })),
+                    )
+                    .child(choice.label())
+                    .when(active, |r| {
+                        r.child(icon("check").size(px(14.)).text_color(rgb(colors.accent)))
+                    }),
+            )
+            .when(!self.appearance.busy && !active, |s| {
+                s.cursor_pointer()
+                    .hover(|s| {
+                        s.border_color(rgb(palette().accent_hover))
+                            .bg(rgb(palette().hover))
+                    })
+                    .on_click(cx.listener(move |v, _, window, cx| {
+                        v.action(Action::AppearanceTheme(choice), window, cx);
+                    }))
+            })
+            .when(scenario, |s| {
+                let segments = self.appearance.segments.clone();
+                s.child(
+                    canvas(
+                        |bounds, _, _| bounds,
+                        move |bounds, _, _, _| {
+                            let mut painted = segments.get();
+                            painted[index] = Some((bounds, active));
+                            segments.set(painted);
+                        },
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+            })
+    }
+
     pub(super) fn appearance_controls(&self, cx: &Context<Self>) -> Div {
         let bounds = self.appearance.bounds.clone();
-        let selected = current_theme();
         let scenario = self.scenario.as_deref() == Some("theme-toggle");
         column()
             .relative()
             .w_full()
             .flex_shrink_0()
-            .gap_1()
+            .gap_2()
             .py_1()
             .child(
-                row().w_full().child(div().flex_1().child("Theme")).child(
-                    settings_view::segments().children(
+                row()
+                    .w_full()
+                    .gap_3()
+                    .child(
+                        column()
+                            .flex_1()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(px(16.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Appearance"),
+                            )
+                            .child(caption("Choose a theme for all repositories.")),
+                    )
+                    .children(
                         ThemeChoice::ALL
                             .into_iter()
                             .enumerate()
-                            .map(|(index, choice)| {
-                                let segments = self.appearance.segments.clone();
-                                let active = choice == selected;
-                                div()
-                                    .relative()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        settings_view::segment(
-                                            ("appearance-theme", index),
-                                            choice.label(),
-                                            active,
-                                            self.appearance.busy,
-                                        )
-                                        .w_full()
-                                        .tooltip(match choice {
-                                            ThemeChoice::Black => "Pure black · Default",
-                                            ThemeChoice::Dark => "Charcoal · VS Code inspired",
-                                            ThemeChoice::Light => "Warm paper",
-                                        })
-                                        .on_click(
-                                            cx.listener(move |v, _, window, cx| {
-                                                v.action(
-                                                    Action::AppearanceTheme(choice),
-                                                    window,
-                                                    cx,
-                                                );
-                                            }),
-                                        ),
-                                    )
-                                    .when(scenario, |s| {
-                                        s.child(
-                                            canvas(
-                                                |bounds, _, _| bounds,
-                                                move |bounds, _, _, _| {
-                                                    let mut painted = segments.get();
-                                                    painted[index] = Some((bounds, active));
-                                                    segments.set(painted);
-                                                },
-                                            )
-                                            .absolute()
-                                            .top_0()
-                                            .left_0()
-                                            .size_full(),
-                                        )
-                                    })
-                            }),
+                            .map(|(index, choice)| self.theme_tile(index, choice, cx)),
                     ),
-                ),
             )
             .when(!self.appearance.error.is_empty(), |s| {
                 s.child(
@@ -191,9 +314,9 @@ impl Desktop {
                 }
                 let phase = v.appearance.phase;
                 let expected = if phase == 0 || phase == 7 {
-                    ThemeChoice::Black
-                } else if phase == 8 {
                     ThemeChoice::Dark
+                } else if phase == 8 {
+                    ThemeChoice::Light
                 } else {
                     TRANSITIONS[phase - 1]
                 };
@@ -226,14 +349,14 @@ impl Desktop {
                 let bounds = v.appearance.bounds.get().expect("Appearance card painted");
                 assert!(bounds.size.width >= px(400.));
                 assert!(
-                    bounds.size.height >= px(40.) && bounds.size.height <= px(100.),
+                    bounds.size.height >= px(90.) && bounds.size.height <= px(180.),
                     "Theme remains a compact row, including save errors"
                 );
                 assert!(bounds.left() >= px(0.) && bounds.right() <= window.viewport_size().width);
                 assert!(bounds.top() >= px(0.) && bounds.bottom() <= window.viewport_size().height);
                 for (index, paint) in painted.into_iter().enumerate() {
                     let (segment, _) = paint.unwrap();
-                    assert!(segment.size.width >= px(90.) && segment.size.height >= px(32.));
+                    assert!(segment.size.width >= px(90.) && segment.size.height >= px(84.));
                     assert!(segment.left() >= bounds.left() && segment.right() <= bounds.right());
                     assert!(segment.top() >= bounds.top() && segment.bottom() <= bounds.bottom());
                     if index > 0 {
@@ -258,7 +381,7 @@ impl Desktop {
                     let file = crate::appearance::settings_file().unwrap();
                     std::fs::remove_dir(file.with_extension("json.tmp")).unwrap();
                     v.appearance.phase = 8;
-                    v.action(Action::AppearanceTheme(ThemeChoice::Dark), window, cx);
+                    v.action(Action::AppearanceTheme(ThemeChoice::Light), window, cx);
                 } else {
                     assert!(v.appearance.error.is_empty(), "{}", v.appearance.error);
                     let next = if phase == 6 {
@@ -269,7 +392,7 @@ impl Desktop {
                             "disposable appearance scenario"
                         );
                         std::fs::create_dir(file.with_extension("json.tmp")).unwrap();
-                        ThemeChoice::Dark
+                        ThemeChoice::Light
                     } else {
                         TRANSITIONS[phase]
                     };

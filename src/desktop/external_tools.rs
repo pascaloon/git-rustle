@@ -894,10 +894,11 @@ impl Desktop {
                 let weak = weak.clone();
                 menu.child(
                     Button::new("picker-configure-tools")
-                        .xsmall()
+                        .small()
                         .ghost()
                         .w_full()
                         .justify_start()
+                        .icon(gpui_component::Icon::default().path("rustle/settings"))
                         .label("Configure tools…")
                         .on_click(move |_, window, cx| {
                             let _ = weak
@@ -913,8 +914,13 @@ impl Desktop {
             row()
                 .w_full()
                 .flex_shrink_0()
-                .child("External tools")
-                .child(div().flex_1())
+                .child(
+                    column()
+                        .flex_1()
+                        .gap_1()
+                        .child("External tools")
+                        .child(caption("Choose apps for diffs and merges.")),
+                )
                 .child(
                     Button::new("configure-tools")
                         .small()
@@ -937,15 +943,22 @@ impl Desktop {
         if !self.tools.open {
             return panel.children(self.tools_notice());
         }
+        let mut choices = row().w_full().flex_wrap().gap_2().flex_shrink_0();
         for (i, entry) in self.tools.draft.tools.iter().enumerate() {
             let id = entry.id.clone();
-            panel = panel.child(
+            choices = choices.child(
                 Button::new(("tool-entry", i))
+                    .ghost()
                     .child(
                         row()
                             .gap_2()
                             .child(self.tool_icon(&entry.executable))
-                            .child(entry.name.clone()),
+                            .child(
+                                div()
+                                    .max_w(px(230.))
+                                    .text_ellipsis()
+                                    .child(entry.name.clone()),
+                            ),
                     )
                     .tooltip(entry.executable.display().to_string())
                     .selected(self.tools.selected.as_ref() == Some(&entry.id))
@@ -955,13 +968,12 @@ impl Desktop {
                     })),
             );
         }
-        panel = panel.child(
-            row()
-                .w_full()
-                .gap_2()
-                .flex_shrink_0()
+        panel = panel.child(settings_view::divider()).child(
+            choices
+                .child(div().flex_1())
                 .child(
                     Button::new("add-tool")
+                        .label("Add")
                         .icon(gpui_component::Icon::default().path("rustle/plus"))
                         .tooltip("Add tool")
                         .disabled(locked || !self.tools.loaded)
@@ -969,6 +981,8 @@ impl Desktop {
                 )
                 .child(
                     Button::new("remove-tool")
+                        .ghost()
+                        .label("Remove")
                         .icon(gpui_component::Icon::default().path("rustle/trash"))
                         .tooltip("Remove selected tool")
                         .disabled(locked || self.tools.selected.is_none())
@@ -982,6 +996,7 @@ impl Desktop {
                 "No saved tools"
             }));
         } else if let Some(inputs) = &self.tools.inputs {
+            panel = panel.child(settings_view::divider());
             for (i, title) in [
                 "Name",
                 "Application (.exe)",
@@ -991,6 +1006,11 @@ impl Desktop {
             .into_iter()
             .enumerate()
             {
+                if i == 2 {
+                    panel = panel.child(caption(
+                        "Enter one argument per line. Leave the field empty to disable the action.",
+                    ));
+                }
                 let height = px(if i < 2 { 32. } else { 92. });
                 panel = panel.child(
                     settings_view::field(
@@ -1018,6 +1038,7 @@ impl Desktop {
                 row().justify_end().child(
                     Button::new("save-tools")
                         .primary()
+                        .icon(gpui_component::Icon::default().path("rustle/check"))
                         .label("Save tools")
                         .disabled(locked || !self.tools.loaded)
                         .on_click(cx.listener(|v, _, w, cx| v.tools_action(Action::Save, w, cx))),

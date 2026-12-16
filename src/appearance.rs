@@ -6,17 +6,16 @@ use std::path::{Path, PathBuf};
 #[serde(rename_all = "snake_case")]
 pub enum ThemeChoice {
     #[default]
-    Black,
+    #[serde(alias = "black")]
     Dark,
     Light,
 }
 
 impl ThemeChoice {
-    pub const ALL: [Self; 3] = [Self::Black, Self::Dark, Self::Light];
+    pub const ALL: [Self; 2] = [Self::Dark, Self::Light];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Black => "Black",
             Self::Dark => "Dark",
             Self::Light => "Light",
         }
@@ -44,7 +43,7 @@ impl From<StoredPreferences> for Preferences {
             theme: stored.theme.unwrap_or(if stored.light_theme {
                 ThemeChoice::Light
             } else {
-                ThemeChoice::Black
+                ThemeChoice::Dark
             }),
         }
     }
@@ -95,7 +94,7 @@ mod tests {
         let path = directory.path().join("settings/appearance.json");
         assert_eq!(
             Preferences::load_file(&path).unwrap().theme,
-            ThemeChoice::Black
+            ThemeChoice::Dark
         );
         for theme in ThemeChoice::ALL {
             let preference = Preferences { theme };
@@ -105,11 +104,15 @@ mod tests {
             let json = std::fs::read_to_string(&path).unwrap();
             assert!(!json.contains("light_theme"));
         }
-        for json in ["{}", r#"{"light_theme":false}"#] {
+        for json in [
+            "{}",
+            r#"{"light_theme":false}"#,
+            r#"{"theme":"black","light_theme":true}"#,
+        ] {
             std::fs::write(&path, json).unwrap();
             assert_eq!(
                 Preferences::load_file(&path).unwrap().theme,
-                ThemeChoice::Black
+                ThemeChoice::Dark
             );
         }
         for json in ["broken", r#"{"theme":"unknown"}"#] {
@@ -142,7 +145,7 @@ mod tests {
         std::fs::create_dir(path.with_extension("json.tmp")).unwrap();
         assert!(
             Preferences {
-                theme: ThemeChoice::Dark
+                theme: ThemeChoice::Light
             }
             .save_file(&path)
             .is_err()

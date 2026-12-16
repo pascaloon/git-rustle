@@ -109,15 +109,21 @@ impl Desktop {
             return;
         }
         assert!(
-            (f32::from(rail.size.width) - if expanded { EXPANDED_WIDTH } else { RAIL_WIDTH }).abs()
+            (f32::from(rail.size.width)
+                - if expanded && !self.workspaces.docked {
+                    EXPANDED_WIDTH
+                } else {
+                    self.sidebar_width()
+                })
+            .abs()
                 <= 1.
         );
-        assert!((f32::from(content.left()) - RAIL_WIDTH).abs() <= 1.);
+        assert!((f32::from(content.left()) - self.sidebar_width()).abs() <= 1.);
         assert!(
             rail.left() == px(0.)
                 && rail.bottom() <= window.viewport_size().height - px(status::HEIGHT) + px(1.)
         );
-        assert!(if expanded {
+        assert!(if expanded && !self.workspaces.docked {
             rail.right() > content.left() + px(150.)
         } else {
             (f32::from(rail.right() - content.left())).abs() <= 1.
@@ -505,7 +511,7 @@ impl Desktop {
 
     fn move_workspace_pointer(&mut self, x: f32, rail: Bounds<Pixels>, cx: &mut Context<Self>) {
         // Use the same handler as GPUI's hover callback with positions in the painted rail.
-        self.set_workspace_hover(rail.contains(&point(px(x), px(24.))), cx);
+        self.set_workspace_hover(rail.contains(&point(px(x), rail.top() + px(24.))), cx);
     }
 
     fn workspace_elapsed(requested: Option<Instant>, label: &str) {

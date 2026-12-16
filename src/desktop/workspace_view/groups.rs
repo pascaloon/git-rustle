@@ -236,7 +236,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        if !self.workspaces.expanded {
+        if !self.workspaces.expanded && !self.workspaces.docked {
             return div()
                 .h(px(28.))
                 .flex_shrink_0()

@@ -4,7 +4,7 @@ param(
     [int]$Samples=15,
     [switch]$Screenshots,
     [switch]$LightTheme,
-    [ValidateSet('black','dark','light')][string]$Theme = 'black',
+    [ValidateSet('dark','light')][string]$Theme = 'dark',
     [ValidateSet('1440x900','900x600')][string]$WindowSize='1440x900',
     [switch]$Functional,
     [Parameter(Mandatory)][string]$OutputDirectory

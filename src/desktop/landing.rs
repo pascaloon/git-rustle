@@ -2,7 +2,7 @@
 use super::*;
 
 impl Desktop {
-    fn pick_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.picking_directory {
             return;
         }
@@ -63,39 +63,80 @@ impl Desktop {
             .min_w_0()
             .h_full()
             .items_center()
-            .bg(rgb(palette().bg))
             .text_color(rgb(palette().text))
             .text_size(px(14.))
             .p_6()
             .child(
                 column()
-                    .w(px(640.))
+                    .w(px(760.))
                     .max_w_full()
                     .h_full()
                     .gap_4()
+                    .pt(px(if window.viewport_size().height >= px(760.) {
+                        48.
+                    } else {
+                        4.
+                    }))
                     .child(
                         row()
-                            .justify_center()
-                            .gap_4()
-                            .pt_6()
-                            .pb_4()
-                            .child(img("rustle/app-icon.png").size(px(64.)).flex_shrink_0())
-                            .child(div().text_size(px(36.)).child("Git Rustle")),
-                    )
-                    .child(
-                        row().justify_center().child(
-                            Button::new("open-directory")
-                                .primary()
-                                .label(if loading {
-                                    "Opening…"
-                                } else {
-                                    "Open Directory"
-                                })
-                                .disabled(loading || self.picking_directory)
-                                .on_click(
-                                    cx.listener(|v, _, window, cx| v.pick_directory(window, cx)),
-                                ),
-                        ),
+                            .relative()
+                            .flex_shrink_0()
+                            .h(px(166.))
+                            .w_full()
+                            .overflow_hidden()
+                            .rounded_xl()
+                            .bg(linear_gradient(
+                                112.,
+                                linear_color_stop(rgb(palette().panel), 0.),
+                                linear_color_stop(rgb(palette().selected), 1.),
+                            ))
+                            .children(
+                                [
+                                    ("fork", palette().colors[2]),
+                                    ("topic", palette().colors[1]),
+                                    ("trunk", palette().accent),
+                                ]
+                                .into_iter()
+                                .map(|(id, color)| {
+                                    svg()
+                                        .path(format!("rustle/{id}"))
+                                        .absolute()
+                                        .top(px(11.))
+                                        .right_0()
+                                        .w(px(384.))
+                                        .h(px(144.))
+                                        .text_color(rgb(color))
+                                }),
+                            )
+                            .child(
+                                column()
+                                    .pl_6()
+                                    .items_start()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_size(px(27.))
+                                            .child("Repositories"),
+                                    )
+                                    .child(
+                                        Button::new("open-directory")
+                                            .primary()
+                                            .icon(
+                                                gpui_component::Icon::default()
+                                                    .path("rustle/folder"),
+                                            )
+                                            .label(if loading {
+                                                "Opening…"
+                                            } else {
+                                                "Open repository"
+                                            })
+                                            .disabled(loading || self.picking_directory)
+                                            .on_click(
+                                                cx.listener(|v, _, w, cx| v.pick_directory(w, cx)),
+                                            ),
+                                    ),
+                            ),
                     )
                     .when(!self.notice.is_empty(), |s| {
                         s.child(caption(self.notice.clone()).text_color(rgb(palette().removed)))
@@ -111,11 +152,14 @@ impl Desktop {
             .children(self.workspace_recent_probe())
             .gap_2()
             .child(
-                row().h(px(32.)).child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Recent repositories"),
-                ),
+                row()
+                    .h(px(32.))
+                    .child(icon("history").text_color(rgb(palette().muted)))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Recently opened"),
+                    ),
             )
             .when(self.engine.recents_loading, |s| {
                 s.child(caption("Loading recent repositories…"))
@@ -129,7 +173,29 @@ impl Desktop {
             })
             .when(
                 !self.engine.recents_loading && self.engine.recents.is_empty(),
-                |s| s.child(caption("No recent repositories")),
+                |s| {
+                    s.child(
+                        column()
+                            .items_center()
+                            .gap_2()
+                            .py_6()
+                            .rounded_lg()
+                            .bg(rgb(palette().panel))
+                            .child(
+                                icon("project-folder")
+                                    .size(px(32.))
+                                    .text_color(rgb(palette().warning)),
+                            )
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("No recent repositories"),
+                            )
+                            .child(caption(
+                                "Open a local Git folder to see its history and working tree here.",
+                            )),
+                    )
+                },
             )
             .child(
                 column()
@@ -144,6 +210,9 @@ impl Desktop {
                         row()
                             .flex_shrink_0()
                             .gap_1()
+                            .rounded_lg()
+                            .bg(rgb(palette().panel))
+                            .pr_2()
                             .child(
                                 row()
                                     .id(("recent-open", i))
@@ -160,14 +229,23 @@ impl Desktop {
                                                 .build(window, cx)
                                         }
                                     })
-                                    .child(icon("folder").text_color(rgb(palette().accent)))
+                                    .child(
+                                        icon("project-folder")
+                                            .size(px(22.))
+                                            .text_color(rgb(palette().warning)),
+                                    )
                                     .child(
                                         column()
                                             .flex_1()
                                             .overflow_hidden()
-                                            .child(div().child(name))
                                             .child(
-                                                caption(workspace_view::checkout_parent(path))
+                                                div()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .truncate()
+                                                    .child(name),
+                                            )
+                                            .child(
+                                                caption(crate::recent::display_path(path))
                                                     .truncate(),
                                             ),
                                     )

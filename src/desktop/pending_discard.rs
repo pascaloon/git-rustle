@@ -102,10 +102,10 @@ impl Desktop {
                 .label(if armed {
                     format!("Confirm discard ({count})")
                 } else {
-                    format!("Discard selected ({count})")
+                    format!("Discard ({count})")
                 })
                 .text_color(rgb(if armed {
-                    palette().accent
+                    palette().removed
                 } else {
                     palette().muted
                 }))
@@ -253,10 +253,10 @@ impl Desktop {
                     )
                     .w(px(340.))
                     .p_1()
-                    .bg(rgb(palette().panel))
+                    .bg(rgb(palette().surface))
                     .border_1()
                     .border_color(rgb(palette().line))
-                    .rounded_md()
+                    .rounded(px(11.))
                     .shadow_lg()
                     .occlude()
                     .on_mouse_down_out(cx.listener(|v, _, _, cx| {
@@ -269,7 +269,7 @@ impl Desktop {
                             .id("pending-discard-file")
                             .h(px(36.))
                             .px_2()
-                            .rounded_sm()
+                            .rounded(px(7.))
                             .text_color(rgb(color))
                             .child(label)
                             .child(
@@ -285,7 +285,7 @@ impl Desktop {
                             )
                             .when(valid, |s| {
                                 s.cursor_pointer()
-                                    .hover(|s| s.bg(rgb(palette().selected_hover)))
+                                    .hover(|s| s.bg(rgb(palette().removed_bg)))
                                     .on_click(cx.listener(|v, _, window, cx| {
                                         v.confirm_discard_file(window, cx);
                                     }))

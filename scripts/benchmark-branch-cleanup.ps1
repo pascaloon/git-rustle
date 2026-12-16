@@ -9,7 +9,7 @@ param(
     [switch]$ReviewDialogCapture,
     [switch]$MinimumWindow,
     [switch]$LightTheme,
-    [ValidateSet('black','dark','light')][string]$Theme = 'black',
+    [ValidateSet('dark','light')][string]$Theme = 'dark',
     [switch]$CollapsedCapture,
     [ValidateSet('All','Cleanup')][string]$ComponentSet='All',
     [ValidateSet('Native','Components','Screenshots')][string[]]$Stages=@('Native','Components')

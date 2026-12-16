@@ -7,6 +7,8 @@ use std::cell::Cell;
 
 #[derive(Clone, Copy)]
 pub struct Palette {
+    pub chrome: u32,
+    pub surface: u32,
     pub bg: u32,
     pub input_bg: u32,
     pub panel: u32,
@@ -49,162 +51,111 @@ pub struct Palette {
     pub primary_active: u32,
 }
 
-pub const BLACK: Palette = {
-    Palette {
-        bg: 0x000000,
-        input_bg: 0x000000,
-        panel: 0x0c0c0c,
-        control: 0x191919,
-        hover: 0x24201d,
-        line: 0x303030,
-        text: 0xeee9e4,
-        muted: 0xa39b94,
-        inspector_line: 0x1c1c1c,
-        inspector_muted: 0x999999,
-        accent: 0xff914d,
-        accent_hover: 0xffad75,
-        selected: 0x301c10,
-        selected_hover: 0x402717,
-        selection: 0xff914d55,
-        search_text: 0xffbc87,
-        search_bg: 0xff914d33,
-        filter_active_border: 0x99552e,
-        filter_active_bg: 0x1c1008,
-        remote_text: 0x8ccaff,
-        remote_bg: 0x11283c,
-        added: 0x98c99a,
-        removed: 0xed8c86,
-        added_bg: 0x0e1c12,
-        removed_bg: 0x251211,
-        added_highlight: 0x70b87844,
-        removed_highlight: 0xed8c8644,
-        syntax_colors: [
-            0x929da8, 0xa8d59b, 0xc7a0e8, 0x89c9ee, 0xe8cc91, 0xeab38b, 0xeab38b, 0xa6c9ee,
-            0xc9c2bb, 0xb9b2ac, 0xeee9e4, 0xefad94, 0xe8cc91, 0xe8cc91, 0xeab38b, 0xeee9e4,
-            0x89c9ee, 0x89c9ee, 0xa8d59b,
-        ],
-        colors: [
-            0xff914d, 0x66d9ef, 0xc792ff, 0xa6e36d, 0xff6f91, 0xffd866, 0x6c9fff, 0x5de0b5,
-            0xf184df, 0xd9e1e8,
-        ],
-        on_accent: 0x000000,
-        path_bg: 0x674125,
-        pending_line: 0x996039,
-        scroll_thumb: 0x514941,
-        pending_bg: 0x241508,
-        pending_selected: 0x4a2b15,
-        warning: 0xe5a04b,
-        success: 0x38975c,
-        caution: 0x90a83d,
-        danger: 0xcf4949,
-        primary_active: 0xe57838,
-    }
-};
-
-// Charcoal surfaces and Dark+ syntax colors, with Rustle's orange accents.
 pub const DARK: Palette = Palette {
-    bg: 0x1e1e1e,
-    input_bg: 0x121212,
-    panel: 0x252526,
-    control: 0x333333,
-    hover: 0x2d2926,
-    line: 0x454545,
-    text: 0xd4d4d4,
-    muted: 0xaaaaaa,
-    inspector_line: 0x3c3c3c,
-    inspector_muted: 0xaaaaaa,
-    accent: 0xff914d,
-    accent_hover: 0xffad75,
-    selected: 0x3b2a20,
-    selected_hover: 0x4a3325,
-    selection: 0xff914d55,
-    search_text: 0xffcc80,
-    search_bg: 0xea9f3544,
-    filter_active_border: 0xbb7545,
-    filter_active_bg: 0x241b16,
-    remote_text: 0x9cdcfe,
-    remote_bg: 0x203b50,
-    added: 0xb5cea8,
-    removed: 0xf0a5a5,
-    added_bg: 0x203024,
-    removed_bg: 0x372326,
-    added_highlight: 0x89d18533,
-    removed_highlight: 0xf4877133,
+    chrome: 0x20222b,
+    surface: 0x2b2c33,
+    bg: 0x1c1d22,
+    input_bg: 0x17181d,
+    panel: 0x222329,
+    control: 0x303139,
+    hover: 0x30323b,
+    line: 0x3c3d46,
+    text: 0xf2f2f5,
+    muted: 0xb2b3c0,
+    inspector_line: 0x33343c,
+    inspector_muted: 0xacafbe,
+    accent: 0xff9c58,
+    accent_hover: 0xffb57c,
+    selected: 0x42322c,
+    selected_hover: 0x503c31,
+    selection: 0xff9a543f,
+    search_text: 0xffc794,
+    search_bg: 0xec99464d,
+    filter_active_border: 0xb87346,
+    filter_active_bg: 0x392d29,
+    remote_text: 0x95c8ff,
+    remote_bg: 0x23384e,
+    added: 0x78ddac,
+    removed: 0xff979d,
+    added_bg: 0x172f29,
+    removed_bg: 0x382228,
+    added_highlight: 0x41c78244,
+    removed_highlight: 0xf5647544,
+    on_accent: 0x281609,
+    path_bg: 0x704932,
+    pending_line: 0xaa744e,
+    scroll_thumb: 0x616471,
+    pending_bg: 0x2b2525,
+    pending_selected: 0x48332a,
+    warning: 0xffc16f,
+    success: 0x72dba4,
+    caution: 0xe7c168,
+    danger: 0xff858e,
+    primary_active: 0xe58a45,
     syntax_colors: [
-        0x91ad80, 0xce9178, 0xc586c0, 0xdcdcaa, 0x4ec9b0, 0xb5cea8, 0x9cdcfe, 0x9cdcfe, 0xd4d4d4,
-        0xd4d4d4, 0x9cdcfe, 0x75b4e8, 0x9cdcfe, 0xdcdcaa, 0x75b4e8, 0xd4d4d4, 0x75b4e8, 0x75beff,
-        0xce9178,
+        0x9ca7b9, 0xa9dc9b, 0xd3a5fa, 0x9fd3ff, 0x69d6ca, 0xf6bc88, 0x9cceff, 0xb1d8ff, 0xe6d8ce,
+        0xc8bfca, 0xe8e8f0, 0xffaa97, 0xf7df9e, 0xffe1ac, 0xb7adff, 0xeaeaf4, 0x8ec6ff, 0x98cbff,
+        0xbbe6a7,
     ],
     colors: [
-        0xff914d, 0x4ec9b0, 0xc586c0, 0xb5cea8, 0xf0a5a5, 0xdcdcaa, 0x9cdcfe, 0x89d185, 0xd7a6dc,
-        0xd4d4d4,
+        0xff9c58, 0x68c6f7, 0xb79afa, 0x6dd7ac, 0xf68fa7, 0xeac774, 0x8ea8ff, 0x52d5cc, 0xeb9ced,
+        0xc1c7d8,
     ],
-    on_accent: 0x24160e,
-    path_bg: 0x69462f,
-    pending_line: 0xa86a40,
-    scroll_thumb: 0x686868,
-    pending_bg: 0x2d241f,
-    pending_selected: 0x493123,
-    warning: 0xe5c07b,
-    success: 0x89d185,
-    caution: 0xdcdcaa,
-    danger: 0xf48771,
-    primary_active: 0xe57838,
 };
 
-pub const LIGHT: Palette = {
-    Palette {
-        bg: 0xfaf9f6,
-        input_bg: 0xfaf9f6,
-        panel: 0xf2f0eb,
-        control: 0xeae7e1,
-        hover: 0xeee9e1,
-        line: 0xd5d0c7,
-        text: 0x292724,
-        muted: 0x69635b,
-        inspector_line: 0xe1ddd5,
-        inspector_muted: 0x686157,
-        accent: 0xa84612,
-        accent_hover: 0x87350c,
-        selected: 0xf7e5d5,
-        selected_hover: 0xefdbc9,
-        selection: 0xce6b2838,
-        search_text: 0x77320c,
-        search_bg: 0xf3be6555,
-        filter_active_border: 0xb76b35,
-        filter_active_bg: 0xf9eadc,
-        remote_text: 0x24618a,
-        remote_bg: 0xe2edf5,
-        added: 0x29683d,
-        removed: 0xac3439,
-        added_bg: 0xe8f3e8,
-        removed_bg: 0xfbe9e7,
-        added_highlight: 0x64ac6d44,
-        removed_highlight: 0xdd777044,
-        syntax_colors: [
-            0x586352, 0x38683b, 0x79429e, 0x14627f, 0x78570c, 0x954614, 0x954614, 0x315e97,
-            0x524b43, 0x655c51, 0x292724, 0x9a3f39, 0x78570c, 0x78570c, 0x954614, 0x292724,
-            0x14627f, 0x14627f, 0x38683b,
-        ],
-        colors: [
-            0xa84612, 0x08798c, 0x8450b4, 0x4c7e25, 0xbb3d67, 0x8b6b06, 0x396dbe, 0x168063,
-            0xa34294, 0x687784,
-        ],
-        on_accent: 0xffffff,
-        path_bg: 0xf2d5b9,
-        pending_line: 0xbb7945,
-        scroll_thumb: 0xafa79b,
-        pending_bg: 0xfcf0e2,
-        pending_selected: 0xf5dfc6,
-        warning: 0x8c5a12,
-        success: 0x29683d,
-        caution: 0x626b20,
-        danger: 0xac3439,
-        primary_active: 0x74300e,
-    }
+pub const LIGHT: Palette = Palette {
+    chrome: 0xdce1ed,
+    surface: 0xffffff,
+    bg: 0xf8f9fc,
+    input_bg: 0xffffff,
+    panel: 0xf1f2f7,
+    control: 0xe9ebf2,
+    hover: 0xe9ecf4,
+    line: 0xd6d8e1,
+    text: 0x202129,
+    muted: 0x565a69,
+    inspector_line: 0xe1e3ec,
+    inspector_muted: 0x585c6b,
+    accent: 0xac430a,
+    accent_hover: 0x923607,
+    selected: 0xf6e6db,
+    selected_hover: 0xf4dac8,
+    selection: 0xe67c383a,
+    search_text: 0x8a380a,
+    search_bg: 0xf2ae605c,
+    filter_active_border: 0xba6028,
+    filter_active_bg: 0xfdf0e7,
+    remote_text: 0x215f9e,
+    remote_bg: 0xe2effc,
+    added: 0x126942,
+    removed: 0xb12d44,
+    added_bg: 0xe4f6ec,
+    removed_bg: 0xfdebee,
+    added_highlight: 0x40be7044,
+    removed_highlight: 0xee677544,
+    on_accent: 0xffffff,
+    path_bg: 0xf4c59e,
+    pending_line: 0xd89360,
+    scroll_thumb: 0xa0a5b4,
+    pending_bg: 0xfef4ec,
+    pending_selected: 0xf6e1d1,
+    warning: 0x8b5109,
+    success: 0x116942,
+    caution: 0x766317,
+    danger: 0xb72942,
+    primary_active: 0x823208,
+    syntax_colors: [
+        0x626777, 0x256138, 0x79319e, 0x125686, 0x006764, 0x904721, 0x105891, 0x325d90, 0x524b43,
+        0x5b5360, 0x202129, 0x9a3f39, 0x75520c, 0x78570c, 0x5f46a2, 0x292724, 0x14627f, 0x14627f,
+        0x38683b,
+    ],
+    colors: [
+        0xbc510e, 0x0876a1, 0x7f52b5, 0x19825c, 0xb83c62, 0x96650a, 0x4562c1, 0x087976, 0xa34294,
+        0x596982,
+    ],
 };
 
-thread_local! { static THEME: Cell<ThemeChoice> = const { Cell::new(ThemeChoice::Black) }; }
+thread_local! { static THEME: Cell<ThemeChoice> = const { Cell::new(ThemeChoice::Dark) }; }
 
 #[inline]
 pub fn current_theme() -> ThemeChoice {
@@ -214,7 +165,6 @@ pub fn current_theme() -> ThemeChoice {
 #[inline]
 pub fn palette() -> &'static Palette {
     match current_theme() {
-        ThemeChoice::Black => &BLACK,
         ThemeChoice::Dark => &DARK,
         ThemeChoice::Light => &LIGHT,
     }
@@ -252,7 +202,7 @@ pub fn apply(choice: ThemeChoice, cx: &mut App) {
     theme.secondary_foreground = rgb(p.text).into();
     theme.muted = rgb(p.control).into();
     theme.muted_foreground = rgb(p.muted).into();
-    theme.popover = rgb(p.panel).into();
+    theme.popover = rgb(p.surface).into();
     theme.popover_foreground = rgb(p.text).into();
     theme.scrollbar = rgb(p.bg).into();
     theme.scrollbar_thumb = rgb(p.scroll_thumb).into();
@@ -261,7 +211,7 @@ pub fn apply(choice: ThemeChoice, cx: &mut App) {
     theme.list_hover = rgb(p.hover).into();
     theme.list_active = rgb(p.selected).into();
     theme.list_active_border = rgb(p.accent).into();
-    theme.title_bar = rgb(p.bg).into();
+    theme.title_bar = rgb(p.chrome).into();
     theme.title_bar_border = rgb(p.line).into();
     theme.link = rgb(p.accent).into();
     theme.link_hover = rgb(p.accent_hover).into();

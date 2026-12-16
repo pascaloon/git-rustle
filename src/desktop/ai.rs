@@ -789,11 +789,12 @@ impl Desktop {
                         row()
                             .id(("ai-prompt-toggle", i))
                             .w_full()
-                            .px_3().py_2()
+                            .px_4().py_2()
                             .cursor_pointer()
-                            .bg(rgb(palette().panel))
+                            .bg(rgb(palette().surface))
+                            .hover(|s| s.bg(rgb(palette().hover)))
                             .gap_2()
-                            .child(icon(if expanded { "down" } else { "right" }))
+                            .child(icon(if expanded { "down" } else { "right" }).text_color(rgb(palette().muted)))
                             .child(task.label())
                             .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new("Customize the prompt. Relevant repository context is supplied automatically; Markdown is supported.").build(w, cx))
                             .on_click(cx.listener(move |v, _, w, cx| {
@@ -802,7 +803,7 @@ impl Desktop {
                     )
                     .when(expanded, |s| {
                         s.child(settings_view::divider()).child(
-                            div().p_3().child(
+                            div().p_4().child(
                                 themed_input(&self.ai.prompts[i])
                                     .h(px(140.))
                                     .disabled(disabled),
@@ -837,7 +838,8 @@ impl Desktop {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(rgba(0x00000099))
+                .bg(rgba(0x10132066))
+                .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     column()
@@ -848,27 +850,43 @@ impl Desktop {
                         .max_h(relative(0.85))
                         .p_5()
                         .gap_3()
-                        .rounded_lg()
-                        .bg(rgb(palette().panel))
+                        .rounded(px(12.))
+                        .shadow_lg()
+                        .bg(rgb(palette().surface))
                         .border_1()
                         .border_color(rgb(palette().line))
                         .child(
                             row()
                                 .gap_2()
                                 .child(icon("sparkles").text_color(rgb(palette().accent)))
-                                .child(self.ai.result_title.clone())
+                                .child(
+                                    div()
+                                        .text_size(px(18.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .truncate()
+                                        .child(self.ai.result_title.clone()),
+                                )
                                 .child(div().flex_1())
                                 .child(
                                     Button::new("copy-ai-result")
                                         .small()
                                         .ghost()
+                                        .icon(gpui_component::Icon::default().path("rustle/copy"))
                                         .label("Copy")
                                         .on_click(cx.listener(|v, _, w, cx| {
                                             v.ai_action(Action::Copy, w, cx)
                                         })),
                                 ),
                         )
-                        .child(div().h(px(390.)).min_h_0().child(self.ai.output.clone()))
+                        .child(
+                            div()
+                                .h(px(390.))
+                                .min_h_0()
+                                .rounded_lg()
+                                .bg(rgb(palette().panel))
+                                .p_3()
+                                .child(self.ai.output.clone()),
+                        )
                         .child(
                             row().justify_end().child(
                                 Button::new("close-ai-result")

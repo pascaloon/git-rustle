@@ -16,7 +16,51 @@ impl AssetSource for Assets {
             "icons/loader.svg" => "spinner",
             _ => path.strip_prefix("rustle/").unwrap_or(""),
         };
+        // These three masks are stacked on Home. GPUI caches each stroke in
+        // the SVG atlas and applies the palette at paint time.
+        let lane = match name {
+            "trunk" => Some(
+                "<path d='M4 72h48m16 0h84m16 0h102m16 0h98'/><circle cx='60' cy='72' r='7'/><circle cx='160' cy='72' r='7'/><circle cx='278' cy='72' r='7'/>",
+            ),
+            "fork" => Some(
+                "<path d='M67 70C93 70 88 26 126 26h57m14 0h17c36 0 30 44 57 44M197 26h187'/><circle cx='190' cy='26' r='6'/><circle cx='329' cy='26' r='5' fill='black'/>",
+            ),
+            "topic" => Some(
+                "<path d='M167 74c27 0 21 44 60 44h18m14 0h76c36 0 29-46 62-46'/><circle cx='252' cy='118' r='6'/><circle cx='316' cy='118' r='5' fill='black'/>",
+            ),
+            _ => None,
+        };
+        if let Some(lane) = lane {
+            return Ok(Some(Cow::Owned(format!("<svg xmlns='http://www.w3.org/2000/svg' width='384' height='144' viewBox='0 0 384 144' fill='none' stroke='black' stroke-width='3' stroke-linecap='round'>{lane}</svg>").into_bytes())));
+        }
         let body = match name {
+            "project-folder" => {
+                "<path stroke='none' fill='black' opacity='.65' d='M2 6a2 2 0 0 1 2-2h6l2 2h8a2 2 0 0 1 2 2v2H2z'/><rect x='2' y='8' width='20' height='12' rx='2' fill='black' stroke='none'/>"
+            }
+            "minimize" => "<path d='M5 12h14'/>",
+            "maximize" => "<rect x='5' y='5' width='14' height='14' rx='2'/>",
+            "restore" => {
+                "<rect x='4' y='8' width='12' height='12' rx='2'/><path d='M8 8V6q0-2 2-2h8q2 0 2 2v8q0 2-2 2h-2'/>"
+            }
+            "sidebar" => "<rect x='2.5' y='4' width='19' height='16' rx='2.5'/><path d='M9 4v16'/>",
+            "moon" => "<path d='M21 14A9.4 9.4 0 0 1 10 3a9.3 9.3 0 1 0 11 11Z'/>",
+            "sun" => {
+                "<circle cx='12' cy='12' r='4'/><path d='M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5'/>"
+            }
+            "github" => {
+                "<path d='M9 21v-3c-3 1-4-1-5-2m11 5v-3c0-1-.2-2-1-2.5 4-.4 6-2 6-6a5 5 0 0 0-1.6-3.7 5 5 0 0 0-.1-3.3c-1.5 0-3 .8-4 1.5a12 12 0 0 0-5 0c-1-.7-2.5-1.5-4-1.5a5 5 0 0 0-.1 3.3A5 5 0 0 0 4 9.5c0 4 2 5.6 6 6-.8.5-1 1.5-1 2.5'/>"
+            }
+            "gitlab" => "<path d='m2 13 3-10 3 7h8l3-7 3 10-10 8zM2 13l6-3 4 11 4-11 6 3'/>",
+            "calendar" => {
+                "<rect x='3' y='5' width='18' height='16' rx='2'/><path d='M7 3v4m10-4v4M3 10h18'/>"
+            }
+            "user" => "<circle cx='12' cy='7' r='4'/><path d='M4 21v-1a8 6 0 0 1 16 0v1'/>",
+            "file" => "<path d='M5 3h9l5 5v13H5zM14 3v5h5'/>",
+            "file-code" => "<path d='M5 3h9l5 5v13H5zM14 3v5h5 m9 12-2 3 2 3m6-6 2 3-2 3'/>",
+            "file-text" => "<path d='M5 3h9l5 5v13H5zM14 3v5h5 M8 12h8M8 16h6'/>",
+            "file-plus" => "<path d='M5 3h9l5 5v13H5zM14 3v5h5 M9 15h6m-3-3v6'/>",
+            "file-minus" => "<path d='M5 3h9l5 5v13H5zM14 3v5h5 M9 15h6'/>",
+            "file-rename" => "<path d='M5 3h9l5 5v13H5zM14 3v5h5 M8 15h8m-3-3 3 3-3 3'/>",
             "info" => "<circle cx='12' cy='12' r='9'/><path d='M12 11v6m0-10h.01'/>",
             "image" => {
                 "<rect x='3' y='3' width='18' height='18' rx='2'/><circle cx='8' cy='8' r='2'/><path d='m3 18 5-5 4 4 4-7 5 8'/>"

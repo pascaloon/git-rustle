@@ -20,9 +20,9 @@ impl Matches {
         let ranges = self.ranges(path).into_iter().filter_map(|r| {
             let start = r.start.max(offset);
             let end = r.end.min(path.len());
-            (start < end).then(|| ((start - offset + 1)..(end - offset + 1), search_style()))
+            (start < end).then(|| ((start - offset)..(end - offset), search_style()))
         });
-        StyledText::new(format!(" {name}")).with_highlights(ranges)
+        StyledText::new(name.to_owned()).with_highlights(ranges)
     }
     pub fn new(query: &str) -> Self {
         let query = query.trim();
@@ -225,8 +225,8 @@ impl TextBlock {
         let content = match section.role {
             TextRole::Plain => content.line_height(px(21.)),
             TextRole::Title => content
-                .text_size(px(18.))
-                .line_height(px(25.))
+                .text_size(px(17.))
+                .line_height(px(23.))
                 .font_weight(FontWeight::SEMIBOLD),
             TextRole::Body => content.mt_2().text_size(px(13.)).line_height(px(21.)),
             TextRole::Label => content
@@ -234,14 +234,14 @@ impl TextBlock {
                 .pt_2()
                 .border_t_1()
                 .border_color(rgb(desktop_theme::palette().inspector_line))
-                .text_size(px(10.))
-                .line_height(px(18.))
+                .text_size(px(12.))
+                .line_height(px(20.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(desktop_theme::palette().inspector_muted)),
             TextRole::Value => content
                 .text_size(px(13.))
                 .line_height(px(21.))
-                .font_weight(FontWeight::MEDIUM),
+                .font_weight(FontWeight::SEMIBOLD),
             TextRole::Muted => content
                 .text_size(px(12.))
                 .line_height(px(19.))

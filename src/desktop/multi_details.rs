@@ -199,13 +199,31 @@ impl Desktop {
             .relative()
             .children(self.graph_feature_probe(0, 4))
             .h(if self.multi_details.ids.len() == 2 {
-                relative(0.75)
+                relative(0.66)
             } else {
                 relative(1.)
             })
             .flex_shrink_0()
             .min_h_0()
             .overflow_y_scroll()
+            .p_2()
+            .gap_2()
+            .child(
+                row()
+                    .flex_shrink_0()
+                    .px_2()
+                    .h(px(32.))
+                    .child(icon("commit").text_color(rgb(palette().accent)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("{} commits selected", self.multi_details.ids.len())),
+                    )
+                    .when(self.multi_details.ids.len() == 2, |s| {
+                        s.child(self.button("compare-pair", "Compare", Action::Diff, cx))
+                    }),
+            )
             .children(
                 self.multi_details
                     .headers
@@ -216,14 +234,19 @@ impl Desktop {
                         let expanded = self.multi_details.expanded.contains(&id);
                         column()
                             .flex_shrink_0()
-                            .border_b_1()
+                            .bg(rgb(palette().bg))
+                            .rounded(px(9.))
+                            .border_1()
+                            .overflow_hidden()
                             .border_color(rgb(palette().inspector_line))
                             .child(
                                 row()
                                     .id(("commit-accordion", index))
                                     .h(px(44.))
                                     .flex_shrink_0()
-                                    .px_4()
+                                    .px_2()
+                                    .gap(px(6.))
+                                    .rounded(px(8.))
                                     .min_w_0()
                                     .cursor_pointer()
                                     .hover(|s| s.bg(rgb(palette().hover)))
@@ -234,8 +257,8 @@ impl Desktop {
                                         div()
                                             .flex_1()
                                             .min_w_0()
-                                            .text_ellipsis()
-                                            .text_color(rgb(palette().inspector_muted))
+                                            .truncate()
+                                            .font_weight(FontWeight::MEDIUM)
                                             .child(header.subject.clone()),
                                     )
                                     .child(requests::avatar(
@@ -246,8 +269,8 @@ impl Desktop {
                                     .child(
                                         div()
                                             .font_family("Cascadia Mono")
-                                            .text_size(px(11.))
-                                            .text_color(rgb(palette().inspector_muted))
+                                            .text_size(px(12.))
+                                            .text_color(rgb(palette().accent))
                                             .flex_shrink_0()
                                             .child(id.to_hex_with_len(8).to_string()),
                                     )
@@ -261,10 +284,9 @@ impl Desktop {
                                             .px_2()
                                             .h(px(30.))
                                             .rounded_md()
-                                            .bg(rgb(palette().control))
                                             .text_color(rgb(palette().text))
                                             .cursor_pointer()
-                                            .hover(|s| s.bg(rgb(palette().selected_hover)))
+                                            .hover(|s| s.bg(rgb(palette().control)))
                                             .child(icon("copy"))
                                             .on_click(cx.listener(move |_, _, _, cx| {
                                                 cx.write_to_clipboard(ClipboardItem::new_string(
@@ -280,8 +302,10 @@ impl Desktop {
                             .when(expanded, |s| {
                                 s.child(
                                     div()
-                                        .h(px(200.))
-                                        .px_4()
+                                        .h(px(178.))
+                                        .px_3()
+                                        .border_t_1()
+                                        .border_color(rgb(palette().inspector_line))
                                         .py_3()
                                         .when_some(
                                             self.multi_details.documents.get(&id),

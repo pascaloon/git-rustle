@@ -45,10 +45,16 @@ do not use byte equality as a general visual regression oracle.
 For the workspace views, run `screenshot-app.ps1 -Scenarios
 workspace-landing,workspace-switch,workspace-expanded` in a dedicated output
 directory. Repeat with `-WindowSize 900x600`. The first view shows recent
-repositories and their pin controls, the second shows the collapsed rail with
-the second clone selected, and the third shows the hover overlay. Compare
-content position between the two repository views, and check the house,
-active pin, header pin, checkout names, and footer.
+repositories and their pin controls. The second shows the second clone selected.
+At widths of 1200 logical pixels and above the sidebar is docked by default.
+At 900×600 the rail expands over the content on hover in the third view.
+Compare content position between the two repository views, and check Home,
+the active pin, header pin, checkout names, and footer.
+
+Use `-RichHistory -Scenarios graph,commit-details` for an isolated repository
+with parallel branches, merges, tags, multiple authors and pinned checkouts.
+This fixture also supports `branches` and `settings`. Relative timestamps use
+the capture date, so commit IDs vary between runs.
 
 Use `workspace-groups` to capture the sidebar after creating two groups,
 moving same-name clones, and renaming a group. `workspace-grouped` loads
@@ -57,16 +63,14 @@ Use `workspace-group-picker` to capture the move dialog and its checkout path.
 
 ## Appearance coverage
 
-`Settings → General → Appearance` offers **Black**, **Dark** and **Light** in a
-segmented control. Black is the default and retains the original pure-black
-palette; Dark uses charcoal surfaces inspired by VS Code, orange accents and
-darker inset input fields.
+`Settings → General → Appearance` shows previews of **Dark** and **Light**.
+The sun or moon button in the title bar also switches themes.
+Dark is the default. Previously saved Black preferences load as Dark.
+Legacy `light_theme` flags are honored when no explicit theme is present.
 Switching updates the entire native UI immediately and saves the preference
-globally in `git-rustle/appearance.json` under LOCALAPPDATA. Existing `light_theme`
-preferences migrate to Black or Light without changing the saved choice.
-Appearance writes run on the background executor; a failed save restores the
-preceding theme and shows an
-error below the segments.
+globally in `git-rustle/appearance.json` under LOCALAPPDATA. Appearance writes
+run on the background executor. A failed save restores the preceding theme
+and shows an error below the previews.
 
 Run the complete view matrix at normal and minimum window sizes for each palette
 (the existing runner name is retained for compatibility):
@@ -74,7 +78,7 @@ Run the complete view matrix at normal and minimum window sizes for each palette
 ```powershell
 .\scripts\validate-light-theme.ps1 -Candidate .\target\release\git-rustle.exe `
   -Theme dark -OutputDirectory .\target\bench\dark-theme-visuals
-# Repeat with -Theme black and -Theme light in separate output directories.
+# Repeat with -Theme light in a separate output directory.
 ```
 
 The matrix includes the welcome screen, graph and commit inspector, pending and
@@ -87,14 +91,14 @@ continue. Inspect every generated PNG; a successful scenario is not visual revie
 Scrollable views may show only the current viewport. Remote/provider fixtures are
 local and do not establish live service behavior.
 
-For a focused capture, add `-Theme black`, `-Theme dark` or `-Theme light` to
+For a focused capture, add `-Theme dark` or `-Theme light` to
 `screenshot-app.ps1`; the old `-LightTheme` flag remains an alias for Light. The
-`theme-toggle` scenario always starts Black and invokes the real segment actions
-through all six directed theme transitions, awaiting persistence and native paint.
-It asserts palette/component mode, the selected segment and non-overlapping
-segment bounds inside the Appearance card. It then injects a failed save in
+`theme-toggle` scenario always starts Dark and invokes the real preview actions
+through three round trips, awaiting persistence and native paint.
+It asserts palette/component mode, the selected preview and non-overlapping
+preview bounds inside the Appearance card. It then injects a failed save in
 marked disposable settings, checks rollback and error state, removes the failure
-and retries successfully. It finishes in Dark. Captures use
+and retries successfully. It finishes in Light. Captures use
 isolated application data and never alter the user's saved appearance. The
 welcome fixture uses an owned temporary directory outside this checkout because
 Git discovers repositories in parent directories, then removes that directory.
@@ -105,8 +109,7 @@ durations for the six successful transitions per launch; failure/retry checks ar
 excluded from those durations. Shared startup, normal/searched scrolling, diff scrolling
 and General tab frames should also be compared against a preserved baseline.
 `benchmark.ps1 -Theme <choice>` requires `-IsolatedCacheRoot` for non-default
-themes. It seeds both binaries with the requested theme and a legacy Light flag;
-the previous two-theme baseline uses Black when comparing the new Dark palette.
+themes. It seeds both binaries with the requested theme and a legacy Light flag.
 Desktop, graph, remote-checkout and branch-cleanup runners also accept `-Theme`
 for their isolated fixtures. Screenshots must remain separate from timing runs.
 

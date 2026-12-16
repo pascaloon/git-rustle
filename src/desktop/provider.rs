@@ -441,8 +441,8 @@ impl Desktop {
         Some(
             div()
                 .id("project-icon")
-                .mr_3()
-                .child(requests::avatar(Some(image), &title, 42.))
+                .flex_shrink_0()
+                .child(requests::avatar(Some(image), &title, 30.))
                 .tooltip(move |w, cx| {
                     gpui_component::tooltip::Tooltip::new(title.clone()).build(w, cx)
                 }),

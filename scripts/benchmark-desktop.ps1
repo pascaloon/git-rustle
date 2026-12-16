@@ -10,7 +10,7 @@ param(
     [ValidateRange(0,200000)][int]$ExpectedSyntaxSpans = 0,
     [switch]$RejectCompetingBuilds,
     [switch]$LightTheme,
-    [ValidateSet('black','dark','light')][string]$Theme = 'black',
+    [ValidateSet('dark','light')][string]$Theme = 'dark',
     [int]$Samples = 15,
     [string[]]$Scenarios = @('scroll','branches','diff','search','settings'),
     [string]$OutputDirectory = "$PSScriptRoot\..\target\bench\desktop"
@@ -94,7 +94,9 @@ function Run-One([string]$scenario,[int]$sample,[string]$label,[string]$exe) {
         $env:LOCALAPPDATA = Join-Path $OutputDirectory "$label-$scenario-$sample-appdata"
         $appearanceDir = Join-Path $env:LOCALAPPDATA 'git-rustle'
         New-Item -ItemType Directory -Path $appearanceDir -Force | Out-Null
-        @{theme=$(if ($scenario -eq 'theme-toggle') { 'black' } else { $Theme });light_theme=($Theme -eq 'light' -and $scenario -ne 'theme-toggle')} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $appearanceDir 'appearance.json')
+        # Start the toggle sequence at each binary's own default, including legacy baselines.
+        $appearance = if ($scenario -eq 'theme-toggle') { @{} } else { @{theme=$Theme;light_theme=($Theme -eq 'light')} }
+        $appearance | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $appearanceDir 'appearance.json')
         if ($scenario -eq 'theme-toggle') { [IO.File]::WriteAllText((Join-Path $appearanceDir 'appearance.fixture'),'disposable appearance scenario') }
     }
     if ($ToolsDiscoveryFixtureRoot) {

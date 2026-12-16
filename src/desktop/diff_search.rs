@@ -375,22 +375,24 @@ impl Desktop {
                     .map(|i| {
                         let file = v.diff_find.matching_files[i];
                         let path = view.changes.files[file].path.clone();
-                        div()
+                        let (glyph, tone) = change_icon(Some(view.changes.files[file].kind));
+                        row()
                             .id(("diff-search-file", file))
                             .w_full()
-                            .h(px(30.))
+                            .h(px(34.))
                             .px_2()
+                            .rounded(px(7.))
                             .overflow_hidden()
                             .bg(rgb(if view.current == Some(file) {
                                 palette().selected
                             } else {
-                                palette().bg
+                                palette().panel
                             }))
                             .hover(|s| s.bg(rgb(palette().hover)))
                             .cursor_pointer()
                             .min_w_0()
-                            .truncate()
-                            .child(path)
+                            .child(icon(glyph).text_color(rgb(tone)))
+                            .child(div().min_w_0().flex_1().truncate().child(path))
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 v.select_diff_search_file(file, cx);
                             }))
@@ -407,6 +409,27 @@ impl Desktop {
             .w(px(self.diff_sidebar))
             .h_full()
             .flex_shrink_0()
+            .bg(rgb(palette().panel))
+            .px_1()
+            .child(
+                row()
+                    .px_2()
+                    .h(px(44.))
+                    .flex_shrink_0()
+                    .border_b_1()
+                    .border_color(rgb(palette().inspector_line))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Matching files"),
+                    )
+                    .child(
+                        caption(self.diff_find.matching_files.len().to_string())
+                            .px(px(6.))
+                            .rounded_full()
+                            .bg(rgb(palette().control)),
+                    ),
+            )
             .when(self.diff_find.matching_files.is_empty(), |s| {
                 s.child(
                     caption(if self.diff_find.busy {
