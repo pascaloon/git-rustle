@@ -589,6 +589,35 @@ mod tests {
     }
 
     #[test]
+    fn node_edges_follow_the_projected_search_instead_of_hidden_parents_and_pending() {
+        let mut app = fixture();
+        let index = app.pending.head_index.unwrap();
+        let lane = app.history.commits[index].node_lane as usize;
+        let node = app.history.row_cells(index)[lane];
+        let full = crate::desktop::node_links(&app, index, index + 1, lane, Some(node));
+        assert!(full.incoming && full.outgoing);
+
+        // The only match is HEAD. Its real parent and the synthetic pending
+        // row are both absent from the filtered layout.
+        app.search.text.value = "m: match".into();
+        let projected = Layout::new().push(&app.history.commits[index].id, &[]);
+        let cell = projected.cells[0];
+        app.search.result = Some(Matches {
+            generation: 0,
+            rows: vec![index],
+            positions: vec![],
+            graph: vec![(projected.cells, 0, vec![])],
+            examined: 6,
+            total: 6,
+            done: true,
+            unavailable: 0,
+            error: None,
+        });
+        let filtered = crate::desktop::node_links(&app, index, 0, 0, Some(cell));
+        assert!(!filtered.incoming && !filtered.outgoing);
+    }
+
+    #[test]
     fn same_generation_partial_search_relayouts_and_rebinds_only_on_real_hover() {
         let mut app = fixture();
         app.search.text.value = "m: match".into();

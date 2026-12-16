@@ -85,6 +85,13 @@ try{
             }
             if($scenario-like'graph-polish*'){
                 Graph-Git $fixture @('merge','--no-ff','topic','-m','Merge dense graph fixture')|Out-Null
+                # Automation often publishes sibling merges sharing both parents.
+                # Each is a separate lane tip, even below another visible commit.
+                foreach($n in 1..2){
+                    $env:GIT_AUTHOR_DATE=$env:GIT_COMMITTER_DATE="2026-01-01T12:00:0${n}+0000"
+                    $tip=Graph-Git $fixture @('commit-tree','HEAD^{tree}','-p','HEAD^1','-p','HEAD^2','-m',"Parallel merge $n")
+                    Graph-Git $fixture @('update-ref',"refs/remotes/origin/automation/$n",$tip)|Out-Null
+                }
                 Graph-Git $fixture @('update-ref','refs/remotes/origin/fetched','HEAD')|Out-Null
                 Graph-Git $fixture @('config','branch.main.remote','origin')|Out-Null
                 Graph-Git $fixture @('config','branch.main.merge','refs/heads/server-only')|Out-Null

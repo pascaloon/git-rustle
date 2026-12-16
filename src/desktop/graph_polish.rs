@@ -3,19 +3,27 @@ use super::*;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 type BadgePaints = Rc<RefCell<HashMap<String, (bool, Bounds<Pixels>)>>>;
 type CheckoutPaint = Rc<RefCell<Option<(String, bool, Bounds<Pixels>)>>>;
+#[derive(Default)]
+struct RowPaint {
+    node: bool,
+    incoming: bool,
+    connection_after_node: bool,
+}
 #[derive(Clone, Default)]
-pub(super) struct PaintTrace(Rc<RefCell<(usize, usize, bool)>>);
+pub(super) struct PaintTrace(Rc<RefCell<RowPaint>>);
 impl PaintTrace {
     pub(super) fn begin(&self, _: Bounds<Pixels>, _: bool) {
-        *self.0.borrow_mut() = (0, 0, false);
+        *self.0.borrow_mut() = RowPaint::default();
     }
     pub(super) fn connection(&self) {
         let mut p = self.0.borrow_mut();
-        p.0 += 1;
-        p.2 |= p.1 > 0;
+        p.connection_after_node |= p.node;
+    }
+    pub(super) fn node_incoming(&self) {
+        self.0.borrow_mut().incoming = true;
     }
     pub(super) fn node(&self) {
-        self.0.borrow_mut().1 += 1;
+        self.0.borrow_mut().node = true;
     }
 }
 #[derive(Default)]
@@ -145,8 +153,16 @@ impl Desktop {
                             },
                         ],
                     );
+                    // Exercise the same tip with and without the selected-path outline.
+                    let target = if detached {
+                        (0..v.engine.app.history.len())
+                            .find(|i| v.engine.app.history.subject(*i) == "Parallel merge 1")
+                            .unwrap()
+                    } else {
+                        index
+                    };
                     let row = (0..v.engine.app.graph_len())
-                        .find(|row| v.engine.app.history_index(*row) == Some(index))
+                        .find(|row| v.engine.app.history_index(*row) == Some(target))
                         .unwrap();
                     v.action(Action::Select(row, false), window, cx);
                     v.graph_scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -162,12 +178,25 @@ impl Desktop {
                     cx.notify();
                     return;
                 }
+                let app = &v.engine.app;
+                let mut tips = 0;
+                for row in 0..app.graph_len() {
+                    let Some(index) = app.history_index(row) else { continue; };
+                    let subject = app.history.subject(index);
+                    let tip = subject.starts_with("Parallel merge ");
+                    if !tip && subject != "Merge dense graph fixture" { continue; }
+                    let Some(trace) = traces.get(&row) else {
+                        cx.notify();
+                        return;
+                    };
+                    let paint = trace.0.borrow();
+                    assert!(paint.node, "missing node for {subject}");
+                    assert_eq!(paint.incoming, !tip, "only HEAD has an incoming edge from Pending: {subject}");
+                    tips += usize::from(tip);
+                }
+                assert_eq!(tips, 2, "expected two independent merge tips");
                 assert!(
-                    traces.values().any(|t| t.0.borrow().1 > 0),
-                    "Graph nodes must actually paint"
-                );
-                assert!(
-                    traces.values().all(|t| !t.0.borrow().2),
+                    traces.values().all(|t| !t.0.borrow().connection_after_node),
                     "All connections must paint before nodes"
                 );
                 let badges = v.graph_polish.badges.borrow();
@@ -210,8 +239,8 @@ mod tests {
         let trace = PaintTrace::default();
         trace.connection();
         trace.node();
-        assert!(!trace.0.borrow().2);
+        assert!(!trace.0.borrow().connection_after_node);
         trace.connection();
-        assert!(trace.0.borrow().2);
+        assert!(trace.0.borrow().connection_after_node);
     }
 }

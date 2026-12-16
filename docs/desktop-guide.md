@@ -53,6 +53,11 @@ In narrow windows, author and time are available in commit details.
 A clean repository opens at HEAD. If you have uncommitted changes, the graph
 selects **Pending changes**. Click **HEAD** to return to the checked-out commit.
 
+The graph adjusts its width to fit parallel branches near the top of history.
+A chevron at the right edge marks a commit beyond the visible lanes. Drag the
+divider before **Commit** to see more lanes. Double-click it to restore automatic
+sizing.
+
 Select a commit to see its message, author, parents, and changed files.
 Double-click it for a side-by-side diff against its first parent. Ctrl+click
 to select more commits and expand their details. With exactly two selected,

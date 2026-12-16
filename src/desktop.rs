@@ -270,7 +270,7 @@ struct Desktop {
     discard_scenario: pending_discard::Scenario,
     settings_loaded: bool,
     branches_loaded: bool,
-    graph_width: f32,
+    graph_width: Option<f32>,
     resizing_graph: bool,
     word_wrap: bool,
     wrap_anchor: Option<usize>,
@@ -1501,7 +1501,7 @@ impl Desktop {
             discard_scenario: pending_discard::Scenario::default(),
             settings_loaded: false,
             branches_loaded: false,
-            graph_width: 70.,
+            graph_width: None,
             resizing_graph: false,
             word_wrap: false,
             wrap_anchor: None,
@@ -2631,8 +2631,25 @@ impl Desktop {
             .pane_width
             .min(available * if compact { 0.45 } else { 0.55 });
         let width = available - inspector - 5.;
-        let graph_width = self.graph_width.min((width - 250.).max(28.));
-        let compact = compact || width - graph_width < 510.;
+        // A bounded sample keeps columns stable as the virtual list scrolls.
+        let app = &self.engine.app;
+        let lanes = if app.search.active() {
+            app.search
+                .result
+                .as_ref()
+                .and_then(|result| result.graph.iter().take(64).map(|row| row.0.len()).max())
+        } else {
+            app.history
+                .commits
+                .iter()
+                .take(64)
+                .map(|rec| rec.row.len as usize)
+                .max()
+        };
+        let tracks = GraphColumn::new(lanes.unwrap_or(1), width, self.graph_width);
+        let graph_width = tracks.width;
+        // Leave room for both a branch badge and a readable subject.
+        let compact = compact || width - graph_width < 600.;
         let list = uniform_list(
             "history",
             n,
@@ -2701,39 +2718,32 @@ impl Desktop {
                                 })
                                 .children(v.refresh_bench_probe(rec.id));
                             let ghost = app.ghosts.contains_key(&rec.id);
-                            let cells = if app.search.active() {
-                                app.search
-                                    .result
-                                    .as_ref()
-                                    .and_then(|s| s.graph.get(row_index))
-                                    .map(|r| r.0.clone())
-                                    .unwrap_or_default()
-                            } else {
-                                app.history.row_cells(i).to_vec()
-                            };
-                            let flags = if app.search.active() {
-                                app.search
-                                    .result
-                                    .as_ref()
-                                    .and_then(|r| r.graph.get(row_index))
-                                    .map(|r| r.2.clone())
-                                    .unwrap_or_default()
-                            } else {
-                                app.history
-                                    .remote_cells
-                                    .get(rec.row.range())
-                                    .unwrap_or_default()
-                                    .to_vec()
-                            };
-                            let node_lane = if app.search.active() {
+                            let (cells, lane, flags) = if app.search.active() {
                                 app.search
                                     .result
                                     .as_ref()
                                     .and_then(|result| result.graph.get(row_index))
-                                    .map_or(rec.node_lane as usize, |row| row.1 as usize)
+                                    .cloned()
+                                    .unwrap_or_default()
                             } else {
-                                rec.node_lane as usize
+                                (
+                                    app.history.row_cells(i).to_vec(),
+                                    rec.node_lane,
+                                    app.history
+                                        .remote_cells
+                                        .get(rec.row.range())
+                                        .unwrap_or_default()
+                                        .to_vec(),
+                                )
                             };
+                            let node_lane = lane as usize;
+                            let links = node_links(
+                                app,
+                                i,
+                                row_index,
+                                node_lane,
+                                cells.get(node_lane).copied(),
+                            );
                             let hovered = v
                                 .graph_hover
                                 .combined_row(&v.graph_selected_path, row_index);
@@ -2743,23 +2753,24 @@ impl Desktop {
                                     .w(px(graph_width))
                                     .h_full()
                                     .flex_shrink_0()
+                                    .overflow_hidden()
                                     .child(graph_canvas(
                                         cells,
                                         flags,
                                         hovered,
-                                        graph_width,
-                                        row_index > 0,
-                                        rec.parents.len != 0,
+                                        tracks,
+                                        links,
                                         v.graph_polish_trace(row_index),
                                     ))
-                                    .when(node_lane as f32 * 14. < graph_width, |graph| {
+                                    .when(node_lane < tracks.capacity, |graph| {
                                         graph.child(
                                             div()
                                                 .id(("commit-node-hover", row_index))
                                                 .absolute()
-                                                .left(px(node_lane as f32 * 14. - 1.))
+                                                .left(px(tracks.x(node_lane) - tracks.pitch / 2.))
                                                 .top(px((commit_row::HEIGHT - 16.) / 2.))
-                                                .size(px(16.))
+                                                .w(px(tracks.pitch))
+                                                .h(px(16.))
                                                 .on_hover(cx.listener(
                                                     move |v, entered: &bool, _, cx| {
                                                         v.hover_commit(row_index, *entered, cx);
@@ -2788,7 +2799,7 @@ impl Desktop {
                             let lane = head.map_or(0, |(_, rec)| rec.node_lane as usize);
                             let incoming = head.is_some_and(|(index, rec)| {
                                 index.checked_sub(1).is_some_and(|previous| {
-                                    pending_incoming(
+                                    lane_connected(
                                         app.history.row_cells(previous).get(lane).copied(),
                                         app.history.commits[previous].parents.len != 0,
                                         app.history
@@ -2821,7 +2832,7 @@ impl Desktop {
                                 .text_color(rgb(palette().accent))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(pending_graph_canvas(
-                                    graph_width,
+                                    tracks,
                                     lane,
                                     incoming,
                                     cells,
@@ -2885,7 +2896,19 @@ impl Desktop {
                                     cx.stop_propagation();
                                 }),
                             )
-                            .on_click(|_, _, cx| cx.stop_propagation()),
+                            .tooltip(|w, cx| {
+                                gpui_component::tooltip::Tooltip::new(
+                                    "Drag to resize the graph · Double-click to fit",
+                                )
+                                .build(w, cx)
+                            })
+                            .on_click(cx.listener(|v, e: &ClickEvent, _, cx| {
+                                if e.click_count() == 2 {
+                                    v.graph_width = None;
+                                    cx.notify();
+                                }
+                                cx.stop_propagation();
+                            })),
                     ),
             )
             .into_any_element()
@@ -4139,11 +4162,11 @@ impl Render for Desktop {
                                 );
                             }
                             Some("graph-resize") => {
-                                v.graph_width = if v.scroll_step.is_multiple_of(2) {
+                                v.graph_width = Some(if v.scroll_step.is_multiple_of(2) {
                                     84.
                                 } else {
                                     420.
-                                };
+                                });
                             }
                             Some("tabs") => {
                                 if v.scroll_step.is_multiple_of(2) {
@@ -4373,13 +4396,15 @@ impl Render for Desktop {
             }))
             .on_mouse_move(cx.listener(|v, e: &MouseMoveEvent, window, cx| {
                 if v.resizing_graph && e.pressed_button == Some(MouseButton::Left) {
-                    v.graph_width = (f32::from(e.position.x) - v.sidebar_width() - 16.).clamp(
-                        28.,
-                        (f32::from(window.viewport_size().width)
-                            - v.sidebar_width()
-                            - v.pane_width
-                            - 250.)
-                            .max(28.),
+                    v.graph_width = Some(
+                        (f32::from(e.position.x) - v.sidebar_width() - 16.).clamp(
+                            28.,
+                            (f32::from(window.viewport_size().width)
+                                - v.sidebar_width()
+                                - v.pane_width
+                                - 250.)
+                                .max(28.),
+                        ),
                     );
                     cx.notify();
                 }
@@ -4575,11 +4600,55 @@ fn diff_line(
             ))
         })
 }
-fn graph_node_center(bounds: Bounds<Pixels>, lane: usize) -> Point<Pixels> {
-    point(
-        bounds.left() + px(lane as f32 * 14. + 7.),
-        bounds.top() + bounds.size.height / 2.,
-    )
+
+#[derive(Clone, Copy)]
+struct GraphColumn {
+    width: f32,
+    pitch: f32,
+    capacity: usize,
+}
+
+impl GraphColumn {
+    fn new(lanes: usize, available: f32, manual: Option<f32>) -> Self {
+        let preferred = (lanes.max(5) as f32 * 14.).min((available * 0.36).max(70.));
+        let width = manual
+            .unwrap_or(preferred)
+            .clamp(28., (available - 250.).max(28.));
+        // Leave room for the outer node outlines and keep adjacent tracks distinct.
+        let pitch = ((width - 14.) / lanes.saturating_sub(1).max(1) as f32).clamp(10., 14.);
+        let capacity = if 14. + 10. * lanes.saturating_sub(1) as f32 > width {
+            // Reserve an edge indicator for a commit beyond the divider.
+            1 + ((width - 24.) / pitch) as usize
+        } else {
+            lanes.max(1 + ((width - 14.) / 14.) as usize)
+        };
+        Self {
+            width,
+            pitch,
+            capacity,
+        }
+    }
+    fn x(self, lane: usize) -> f32 {
+        lane as f32 * self.pitch + 7.
+    }
+    fn center(self, bounds: Bounds<Pixels>, lane: usize) -> Point<Pixels> {
+        point(
+            bounds.left() + px(self.x(lane)),
+            bounds.top() + bounds.size.height / 2.,
+        )
+    }
+}
+
+fn paint_clipped_node(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
+    let x = bounds.right() - px(2.);
+    let y = bounds.top() + bounds.size.height / 2.;
+    let mut arrow = PathBuilder::stroke(px(2.));
+    arrow.move_to(point(x - px(4.), y - px(4.)));
+    arrow.line_to(point(x, y));
+    arrow.line_to(point(x - px(4.), y + px(4.)));
+    if let Ok(path) = arrow.build() {
+        window.paint_path(path, color);
+    }
 }
 
 const GRAPH_NODE_RADIUS: f32 = 4.5;
@@ -4642,14 +4711,66 @@ fn graph_connects_bottom(kind: CellKind) -> bool {
     )
 }
 
-fn pending_incoming(
+/// A node may start or end a lane. Check its neighbours in the actual
+/// layout, including rows just outside the virtualized viewport.
+struct NodeLinks {
+    lane: usize,
+    incoming: bool,
+    outgoing: bool,
+}
+
+fn node_links(
+    app: &crate::app::App,
+    index: usize,
+    row: usize,
+    lane: usize,
+    node: Option<GraphCell>,
+) -> NodeLinks {
+    // Search projects ancestry onto matching commits. In the full history
+    // Pending is inserted above HEAD without changing the stored lane layout.
+    let filtered = app.search.active();
+    let position = if filtered { row } else { index };
+    let adjacent = |pos: usize| {
+        if filtered {
+            let result = app.search.result.as_ref()?;
+            let cell = *result.graph.get(pos)?.0.get(lane)?;
+            let commit = app.history.commits.get(*result.rows.get(pos)?)?;
+            Some((cell, commit.parents.len != 0))
+        } else {
+            let commit = app.history.commits.get(pos)?;
+            Some((
+                *app.history.row_cells(pos).get(lane)?,
+                commit.parents.len != 0,
+            ))
+        }
+    };
+    let pending = !filtered && app.pending.exists() && app.pending.head_index == Some(index);
+    let incoming = pending
+        || position
+            .checked_sub(1)
+            .and_then(adjacent)
+            .is_some_and(|(above, parents)| lane_connected(Some(above), parents, node));
+    let outgoing = lane_connected(
+        node,
+        app.history.commits[index].parents.len != 0,
+        adjacent(position + 1).map(|(below, _)| below),
+    );
+    NodeLinks {
+        lane,
+        incoming,
+        outgoing,
+    }
+}
+
+fn lane_connected(
     previous: Option<GraphCell>,
     previous_has_parents: bool,
-    head: Option<GraphCell>,
+    next: Option<GraphCell>,
 ) -> bool {
-    match (previous, head) {
-        (Some(previous), Some(head)) => {
-            previous.color() == head.color()
+    match (previous, next) {
+        (Some(previous), Some(next)) => {
+            previous.color() == next.color()
+                && graph_connects_top(next.kind())
                 && graph_connects_bottom(previous.kind())
                 && (previous_has_parents
                     || !matches!(previous.kind(), CellKind::Node | CellKind::MergeNode))
@@ -4703,7 +4824,7 @@ fn paint_graph_connection(
 }
 
 fn pending_graph_canvas(
-    width: f32,
+    tracks: GraphColumn,
     lane: usize,
     incoming: bool,
     cells: Vec<GraphCell>,
@@ -4718,8 +4839,8 @@ fn pending_graph_canvas(
                 trace.begin(bounds, true);
             }
             for outline in [true, false] {
-                for (i, cell) in cells.iter().enumerate().take((width / 14.) as usize) {
-                    let center = graph_node_center(bounds, i);
+                for (i, cell) in cells.iter().enumerate().take(tracks.capacity) {
+                    let center = tracks.center(bounds, i);
                     let highlighted = hovered
                         .get(i)
                         .is_some_and(|flag| flag & crate::graph::hover::GLYPH != 0);
@@ -4778,8 +4899,12 @@ fn pending_graph_canvas(
                 }
             }
             // Foreground markers are painted only after every connection pass.
-            if lane < (width / 14.) as usize {
-                let center = graph_node_center(bounds, lane);
+            if lane >= tracks.capacity {
+                if let Some(cell) = cells.get(lane) {
+                    paint_clipped_node(bounds, graph_color(*cell, 0), window);
+                }
+            } else {
+                let center = tracks.center(bounds, lane);
                 if hovered
                     .get(lane)
                     .is_some_and(|flag| flag & crate::graph::hover::GLYPH != 0)
@@ -4800,18 +4925,58 @@ fn pending_graph_canvas(
             }
         },
     )
-    .w(px(width))
+    .w(px(tracks.width))
     .h_full()
     .flex_shrink_0()
+}
+
+fn connects_left(kind: CellKind) -> bool {
+    use CellKind::*;
+    matches!(
+        kind,
+        Horizontal | Cross | EndFromRight | StartToRight | JoinFromLeft
+    )
+}
+
+fn connects_right(kind: CellKind) -> bool {
+    use CellKind::*;
+    matches!(
+        kind,
+        Horizontal | Cross | EndFromLeft | StartToLeft | JoinFromRight
+    )
+}
+
+/// A curve skips the cell centre. Keep the junction square if another
+/// connector needs to meet it there.
+fn single_lane_turn(cells: &[GraphCell], i: usize) -> Option<usize> {
+    let node = match cells[i].kind() {
+        CellKind::EndFromRight | CellKind::StartToRight => {
+            if cells.get(i + 1).is_some_and(|c| connects_left(c.kind())) {
+                return None;
+            }
+            i.checked_sub(1)?
+        }
+        CellKind::EndFromLeft | CellKind::StartToLeft => {
+            if i > 0 && connects_right(cells[i - 1].kind()) {
+                return None;
+            }
+            i + 1
+        }
+        _ => return None,
+    };
+    matches!(
+        cells.get(node)?.kind(),
+        CellKind::Node | CellKind::MergeNode
+    )
+    .then_some(node)
 }
 
 fn graph_canvas(
     cells: Vec<GraphCell>,
     flags: Vec<u8>,
     hovered: Vec<u8>,
-    width: f32,
-    has_previous_row: bool,
-    has_parents: bool,
+    tracks: GraphColumn,
+    links: NodeLinks,
     trace: Option<graph_polish::PaintTrace>,
 ) -> impl IntoElement {
     canvas(
@@ -4821,11 +4986,14 @@ fn graph_canvas(
                 trace.begin(bounds, false);
             }
             for outline in [true, false] {
-                for (i, c) in cells.iter().enumerate().take((width / 14.) as usize) {
-                    let center = graph_node_center(bounds, i);
+                for (i, c) in cells.iter().enumerate().take(tracks.capacity) {
+                    let hover = hovered.get(i).copied().unwrap_or(0);
+                    if outline && hover == 0 {
+                        continue;
+                    }
+                    let center = tracks.center(bounds, i);
                     let x = center.x;
                     let middle = center.y;
-                    let hover = hovered.get(i).copied().unwrap_or(0);
                     let highlighted = hover & crate::graph::hover::GLYPH != 0;
                     let base = graph_color(*c, flags.get(i).copied().unwrap_or(0));
                     let color = if outline && highlighted {
@@ -4842,26 +5010,21 @@ fn graph_canvas(
                     let vertical_width = px(if outline { 6. } else { 2. });
                     let horizontal_width = px(if outline { 6. } else { 2. });
                     let k = c.kind();
-                    let top = has_previous_row && graph_connects_top(k);
-                    let bottom = graph_connects_bottom(k)
-                        && (has_parents || !matches!(k, CellKind::Node | CellKind::MergeNode));
+                    let node = matches!(k, CellKind::Node | CellKind::MergeNode);
+                    let (top, bottom) = if node {
+                        (links.incoming, links.outgoing)
+                    } else {
+                        (graph_connects_top(k), graph_connects_bottom(k))
+                    };
                     // Bend single-lane turns into their node. Longer crossings
                     // keep the straight shared segment and both hit-test lanes.
-                    let neighbor = match k {
-                        CellKind::EndFromRight | CellKind::StartToRight => i.checked_sub(1),
-                        CellKind::EndFromLeft | CellKind::StartToLeft => Some(i + 1),
-                        _ => None,
-                    };
                     if (!outline || (highlighted && connector))
                         && (top || bottom)
-                        && let Some(j) = neighbor
-                        && cells.get(j).is_some_and(|n| {
-                            matches!(n.kind(), CellKind::Node | CellKind::MergeNode)
-                        })
+                        && let Some(j) = single_lane_turn(&cells, i)
                     {
                         let mut turn = PathBuilder::stroke(vertical_width);
                         turn.move_to(point(x, if top { bounds.top() } else { bounds.bottom() }));
-                        turn.curve_to(graph_node_center(bounds, j), center);
+                        turn.curve_to(tracks.center(bounds, j), center);
                         if let Ok(path) = turn.build() {
                             window.paint_path(path, color);
                             if let Some(trace) = &trace {
@@ -4870,70 +5033,47 @@ fn graph_canvas(
                             continue;
                         }
                     }
-                    if top && (!outline || highlighted) {
+                    if (top || bottom) && (!outline || highlighted) {
+                        if node
+                            && top
+                            && let Some(trace) = &trace
+                        {
+                            trace.node_incoming();
+                        }
+                        let from = if top { bounds.top() } else { middle };
+                        let to = if bottom { bounds.bottom() } else { middle };
                         paint_graph_connection(
                             window,
                             fill(
                                 Bounds::new(
-                                    point(x - vertical_width / 2., bounds.top()),
-                                    size(vertical_width, middle - bounds.top()),
+                                    point(x - vertical_width / 2., from),
+                                    size(vertical_width, to - from),
                                 ),
                                 color,
                             ),
                             trace.as_ref(),
                         );
                     }
-                    if bottom && (!outline || highlighted) {
+                    if (!outline || connector) && connects_left(k) {
                         paint_graph_connection(
                             window,
                             fill(
                                 Bounds::new(
-                                    point(x - vertical_width / 2., middle),
-                                    size(vertical_width, bounds.bottom() - middle),
-                                ),
-                                color,
-                            ),
-                            trace.as_ref(),
-                        );
-                    }
-                    if (!outline || connector)
-                        && matches!(
-                            k,
-                            CellKind::Horizontal
-                                | CellKind::Cross
-                                | CellKind::EndFromRight
-                                | CellKind::StartToRight
-                                | CellKind::JoinFromLeft
-                        )
-                    {
-                        paint_graph_connection(
-                            window,
-                            fill(
-                                Bounds::new(
-                                    point(x - px(14.), middle - horizontal_width / 2.),
-                                    size(px(14.), horizontal_width),
+                                    point(x - px(tracks.pitch), middle - horizontal_width / 2.),
+                                    size(px(tracks.pitch), horizontal_width),
                                 ),
                                 connector_color,
                             ),
                             trace.as_ref(),
                         );
                     }
-                    if (!outline || connector)
-                        && matches!(
-                            k,
-                            CellKind::Horizontal
-                                | CellKind::Cross
-                                | CellKind::EndFromLeft
-                                | CellKind::StartToLeft
-                                | CellKind::JoinFromRight
-                        )
-                    {
+                    if (!outline || connector) && connects_right(k) {
                         paint_graph_connection(
                             window,
                             fill(
                                 Bounds::new(
                                     point(x, middle - horizontal_width / 2.),
-                                    size(px(14.), horizontal_width),
+                                    size(px(tracks.pitch), horizontal_width),
                                 ),
                                 connector_color,
                             ),
@@ -4944,38 +5084,28 @@ fn graph_canvas(
             }
             // Later lanes may draw horizontal connections across an earlier
             // node's center. Keep all node rims and fills above those lines.
-            for outline in [true, false] {
-                for (i, cell) in cells.iter().enumerate().take((width / 14.) as usize) {
-                    if !matches!(cell.kind(), CellKind::Node | CellKind::MergeNode) {
-                        continue;
-                    }
-                    let center = graph_node_center(bounds, i);
-                    if outline {
-                        if hovered
-                            .get(i)
-                            .is_some_and(|flag| flag & crate::graph::hover::GLYPH != 0)
-                        {
-                            paint_graph_node_outline(center, window);
-                            if let Some(trace) = &trace {
-                                trace.node();
-                            }
-                        }
-                    } else {
-                        paint_graph_node(
-                            center,
-                            graph_color(*cell, flags.get(i).copied().unwrap_or(0)),
-                            false,
-                            window,
-                        );
-                        if let Some(trace) = &trace {
-                            trace.node();
-                        }
-                    }
+            let lane = links.lane;
+            if let Some(cell) = cells.get(lane) {
+                let color = graph_color(*cell, flags.get(lane).copied().unwrap_or(0));
+                if lane >= tracks.capacity {
+                    paint_clipped_node(bounds, color, window);
+                    return;
+                }
+                let center = tracks.center(bounds, lane);
+                if hovered
+                    .get(lane)
+                    .is_some_and(|flag| flag & crate::graph::hover::GLYPH != 0)
+                {
+                    paint_graph_node_outline(center, window);
+                }
+                paint_graph_node(center, color, false, window);
+                if let Some(trace) = &trace {
+                    trace.node();
                 }
             }
         },
     )
-    .w(px(width))
+    .w(px(tracks.width))
     // Fill the commit row so adjacent canvases meet without a vertical gap.
     .h_full()
     .flex_shrink_0()
@@ -5073,6 +5203,77 @@ mod graph_tests {
     }
 
     #[test]
+    fn graph_fits_parallel_tips_and_bounds_overflow_at_the_divider() {
+        let ordinary = super::GraphColumn::new(3, 810., None);
+        assert_eq!(ordinary.width, 70.);
+        assert_eq!(ordinary.pitch, 14.);
+        let dense = super::GraphColumn::new(34, 810., None);
+        assert!(dense.capacity >= 19);
+        assert!(dense.x(dense.capacity - 1) + 7. <= dense.width - 10.);
+        let manual = super::GraphColumn::new(34, 810., Some(476.));
+        assert_eq!(manual.capacity, 34);
+        assert_eq!(manual.pitch, 14.);
+        for lanes in 1..80 {
+            for width in [28., 70., 100., 124., 133., 180., 249., 420.] {
+                let tracks = super::GraphColumn::new(lanes, 810., Some(width));
+                assert!(tracks.x(tracks.capacity - 1) + 6.5 <= width);
+            }
+        }
+    }
+
+    #[test]
+    fn curved_tracks_do_not_leave_gaps_at_shared_junctions() {
+        use CellKind::*;
+        let cells = |kinds: &[CellKind]| {
+            kinds
+                .iter()
+                .map(|&k| GraphCell::new(k, 0))
+                .collect::<Vec<_>>()
+        };
+        for (inner, outer) in [(EndFromRight, EndFromRight), (StartToRight, Cross)] {
+            assert_eq!(
+                super::single_lane_turn(&cells(&[Node, inner, Vertical]), 1),
+                Some(0)
+            );
+            assert_eq!(
+                super::single_lane_turn(&cells(&[Node, inner, outer]), 1),
+                None
+            );
+        }
+        assert_eq!(
+            super::single_lane_turn(&cells(&[Vertical, StartToLeft, MergeNode]), 1),
+            Some(2)
+        );
+        assert_eq!(
+            super::single_lane_turn(&cells(&[JoinFromRight, StartToLeft, MergeNode]), 1),
+            None
+        );
+    }
+
+    #[test]
+    fn sibling_merges_start_at_their_nodes_and_keep_shared_parent_lanes() {
+        let mut layout = Layout::new();
+        let first = layout.push(&id(5), &[id(3), id(2)]);
+        let sibling = layout.push(&id(4), &[id(3), id(2)]);
+        let parent = layout.push(&id(3), &[id(1)]);
+        let connected =
+            |a: &crate::graph::layout::GraphRow, b: &crate::graph::layout::GraphRow, lane| {
+                super::lane_connected(a.cells.get(lane).copied(), true, b.cells.get(lane).copied())
+            };
+        let lane = sibling.node_lane as usize;
+        assert_ne!(first.node_lane, sibling.node_lane);
+        assert!(!connected(&first, &sibling, lane));
+        assert!(connected(&first, &sibling, first.node_lane as usize));
+        assert!(connected(&first, &sibling, 1));
+        assert!(connected(&sibling, &parent, lane));
+        assert!(!super::lane_connected(
+            Some(parent.cells[lane]),
+            true,
+            Some(sibling.cells[lane])
+        ));
+    }
+
+    #[test]
     fn pending_inherits_head_color_and_preserves_parallel_branch() {
         let mut layout = Layout::new();
         let other = layout.push(&id(3), &[id(1)]);
@@ -5126,7 +5327,7 @@ mod graph_tests {
         assert_eq!(pending[lane].kind(), CellKind::Node);
         assert_eq!(pending[lane].color(), remote.cells[lane].color());
         assert!(super::graph_connects_top(head.cells[lane].kind()));
-        assert!(super::pending_incoming(
+        assert!(super::lane_connected(
             Some(remote.cells[lane]),
             true,
             Some(head.cells[lane])
@@ -5136,10 +5337,10 @@ mod graph_tests {
     #[test]
     fn pending_does_not_connect_to_an_unrelated_root_reusing_the_lane() {
         let node = |color| Some(GraphCell::new(CellKind::Node, color));
-        assert!(!super::pending_incoming(node(0), false, node(1)));
-        assert!(!super::pending_incoming(node(0), false, node(0)));
-        assert!(!super::pending_incoming(node(0), true, node(1)));
-        assert!(super::pending_incoming(
+        assert!(!super::lane_connected(node(0), false, node(1)));
+        assert!(!super::lane_connected(node(0), false, node(0)));
+        assert!(!super::lane_connected(node(0), true, node(1)));
+        assert!(super::lane_connected(
             Some(GraphCell::new(CellKind::Vertical, 1)),
             false,
             node(1)
