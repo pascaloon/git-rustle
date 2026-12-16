@@ -402,6 +402,15 @@ impl App {
         self.pending.loading = false;
         match result {
             Ok(snapshot) => {
+                // A parked working-tree comparison belongs to the old snapshot.
+                // A later commit or checkout must not revive its old file list.
+                if self
+                    .parked_diff
+                    .as_ref()
+                    .is_some_and(|d| d.changes.checked.is_some())
+                {
+                    self.parked_diff = None;
+                }
                 self.pending.snapshot = snapshot;
                 let paths: std::collections::HashSet<_> = self
                     .pending
@@ -882,12 +891,45 @@ impl App {
             let Mode::Diff(view) = std::mem::replace(&mut self.mode, Mode::Graph) else {
                 unreachable!()
             };
+            if let Some(checks) = &view.changes.checked {
+                // Review and commit share one selection, even after changing
+                // tabs. Paths survive a status refresh that reordered the tree.
+                self.pending.checks.extend(
+                    view.changes
+                        .files
+                        .iter()
+                        .zip(checks)
+                        .map(|(file, &checked)| (file.path.clone(), checked)),
+                );
+                if self
+                    .details_changes
+                    .as_ref()
+                    .is_some_and(|cs| cs.checked.is_some())
+                {
+                    self.details_changes = None;
+                }
+                if view.changes.old != self.pending.snapshot.head
+                    || view.changes.files.as_slice() != self.pending.snapshot.files.as_slice()
+                {
+                    self.needs_redraw = true;
+                    return;
+                }
+            }
             self.parked_diff = Some(view);
         }
     }
 
     pub fn resume_diff(&mut self) {
-        if let Some(view) = self.parked_diff.take() {
+        if let Some(mut view) = self.parked_diff.take() {
+            if let Some(checks) = &mut view.changes.checked {
+                self.remember_pending_checks();
+                for (file, checked) in view.changes.files.iter().zip(checks) {
+                    if let Some(saved) = self.pending.checks.get(&file.path) {
+                        *checked = *saved;
+                    }
+                }
+                view.changes.recompute_checks();
+            }
             self.mode = Mode::Diff(view);
         }
     }
@@ -1965,6 +2007,29 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn pending_review_round_trip_keeps_checked_files_in_sync() {
+        let mut app = App::new();
+        app.set_cached(history(3), true);
+        let head = app.history.commits[0].id;
+        app.install_pending(Ok(dirty_snapshot(head)));
+        app.select_graph(app.pending.row());
+        app.open_diff();
+        app.active_changes_mut().unwrap().set_all_checked(false);
+        app.park_diff();
+        app.sync_details_changes();
+        assert_eq!(app.active_changes().unwrap().checked_count(), 0);
+        app.active_changes_mut().unwrap().set_all_checked(true);
+        app.resume_diff();
+        assert_eq!(app.active_changes().unwrap().checked_count(), 3);
+        app.active_changes_mut().unwrap().set_all_checked(false);
+        app.park_diff();
+        app.sync_details_changes();
+        assert_eq!(app.active_changes().unwrap().checked_count(), 0);
+        app.install_pending(Ok(Default::default()));
+        assert!(app.parked_diff.is_none());
+    }
+
     #[test]
     fn pending_startup_has_priority_and_navigation_maps_back_to_real_commits() {
         let mut app = App::new();

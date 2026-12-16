@@ -37,6 +37,9 @@ impl AssetSource for Assets {
             "project-folder" => {
                 "<path stroke='none' fill='black' opacity='.65' d='M2 6a2 2 0 0 1 2-2h6l2 2h8a2 2 0 0 1 2 2v2H2z'/><rect x='2' y='8' width='20' height='12' rx='2' fill='black' stroke='none'/>"
             }
+            "command" => {
+                "<rect x='1.5' y='5' width='21' height='14' rx='2.5'/><path d='M5 9h.1M8.5 9h.1M12 9h.1M15.5 9h.1M19 9h.1M5 12h.1M8.5 12h.1M12 12h.1M15.5 12h.1M19 12h.1M8 15.5h8'/>"
+            }
             "minimize" => "<path d='M5 12h14'/>",
             "maximize" => "<rect x='5' y='5' width='14' height='14' rx='2'/>",
             "restore" => {

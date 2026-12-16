@@ -1,6 +1,6 @@
 param(
     [string]$Candidate = "$PSScriptRoot/../target/release/git-rustle.exe",
-    [ValidateSet('workspace-landing','workspace-switch','workspace-switch-busy','workspace-manage','workspace-expanded','workspace-header-pin','workspace-header-unpinned','workspace-focus','workspace-groups','workspace-grouped','workspace-group-picker')]
+    [ValidateSet('workspace-landing','workspace-resume','workspace-switch','workspace-switch-busy','workspace-manage','workspace-expanded','workspace-header-pin','workspace-header-unpinned','workspace-focus','workspace-groups','workspace-grouped','workspace-group-picker')]
     [string[]]$Scenarios = @('workspace-switch','workspace-manage','workspace-expanded'),
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateRange(1,100)][int]$Samples = 15,

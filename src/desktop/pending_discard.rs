@@ -99,11 +99,15 @@ impl Desktop {
                 .ghost()
                 .small()
                 .icon(gpui_component::Icon::default().path("rustle/trash"))
-                .label(if armed {
-                    format!("Confirm discard ({count})")
-                } else {
-                    format!("Discard ({count})")
-                })
+                .label(
+                    if armed && matches!(app.mode, Mode::Diff(_)) && self.diff_sidebar < 250. {
+                        format!("Discard {count}?")
+                    } else if armed {
+                        format!("Confirm discard ({count})")
+                    } else {
+                        format!("Discard ({count})")
+                    },
+                )
                 .text_color(rgb(if armed {
                     palette().removed
                 } else {
@@ -116,7 +120,11 @@ impl Desktop {
                 } else {
                     "Discard selected pending files; click again to confirm"
                 })
-                .on_click(cx.listener(|v, _, window, cx| v.confirm_discard_selected(window, cx)))
+                .on_click(cx.listener(|v, event: &ClickEvent, window, cx| {
+                    if event.click_count() <= 1 {
+                        v.confirm_discard_selected(window, cx);
+                    }
+                }))
                 .into_any_element(),
         )
     }
@@ -286,8 +294,10 @@ impl Desktop {
                             .when(valid, |s| {
                                 s.cursor_pointer()
                                     .hover(|s| s.bg(rgb(palette().removed_bg)))
-                                    .on_click(cx.listener(|v, _, window, cx| {
-                                        v.confirm_discard_file(window, cx);
+                                    .on_click(cx.listener(|v, event: &ClickEvent, window, cx| {
+                                        if event.click_count() <= 1 {
+                                            v.confirm_discard_file(window, cx);
+                                        }
                                     }))
                             }),
                     ),

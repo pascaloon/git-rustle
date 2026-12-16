@@ -1,6 +1,6 @@
 param(
     [string]$Candidate = "$PSScriptRoot/../target/release/git-rustle.exe",
-    [ValidateSet('graph','branches','settings','settings-project','settings-gitlab','settings-github','theme-toggle','commit-details','commit-diff','landing','workspace-landing','workspace-switch','workspace-manage','workspace-expanded','workspace-header-pin','workspace-header-unpinned','workspace-focus','workspace-groups','workspace-grouped','workspace-group-picker','pending','pending-diff','operations','history','rebase-plan','tag-dialog','checkout-dialog','graph-menu','branches-hierarchy','cleanup-review','external-tools','ref-storage','search','diff','stash-panel','remote-checkout','detached-commit','graph-selection-boundary','ghost-files-github','ghost-files-gitlab','request-branches','request-branches-menu','graph-request-menu','graph-request-compose','graph-new-branch','graph-new-branch-review','graph-reset','graph-reset-review','graph-delete','graph-delete-review','graph-branch-menu','graph-branch-menu-edge','graph-polish','graph-polish-detached','ai-settings','ai-commit','ai-summary','ai-rebase','ai-rebase-cancel','ai-rebase-error','ai-merge','ai-merge-cancel','ai-merge-error','ai-conflict','ai-conflict-rebase','ai-conflict-pull','ai-stale','ai-cancel','ai-error')]
+    [ValidateSet('graph','commands','switcher','pull-help','branches','settings','settings-project','settings-gitlab','settings-github','theme-toggle','commit-details','commit-diff','landing','workspace-landing','workspace-resume','workspace-switch','workspace-manage','workspace-expanded','workspace-header-pin','workspace-header-unpinned','workspace-focus','workspace-groups','workspace-grouped','workspace-group-picker','pending','pending-diff','operations','history','rebase-plan','tag-dialog','checkout-dialog','graph-menu','branches-hierarchy','cleanup-review','external-tools','ref-storage','search','diff','stash-panel','remote-checkout','detached-commit','graph-selection-boundary','ghost-files-github','ghost-files-gitlab','request-branches','request-branches-menu','graph-request-menu','graph-request-compose','graph-new-branch','graph-new-branch-review','graph-reset','graph-reset-review','graph-delete','graph-delete-review','graph-branch-menu','graph-branch-menu-edge','graph-polish','graph-polish-detached','ai-settings','ai-commit','ai-summary','ai-rebase','ai-rebase-cancel','ai-rebase-error','ai-merge','ai-merge-cancel','ai-merge-error','ai-conflict','ai-conflict-rebase','ai-conflict-pull','ai-stale','ai-cancel','ai-error')]
     [string[]]$Scenarios = @('graph','branches','settings','diff','stash-panel'),
     [string]$OutputDirectory = "$PSScriptRoot/../target/bench/screenshots-$([DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss'))-$([Guid]::NewGuid().ToString('N').Substring(0,8))",
     [ValidateRange(10,120)][int]$TimeoutSeconds = 30,
@@ -19,8 +19,8 @@ if ($LightTheme) { $Theme = 'light' }
 if ($CheckTitleBar -and @($Scenarios | Where-Object { $_ -notin 'graph','landing' }).Count) {
     throw 'Title bar checks support graph and landing only'
 }
-if ($RichHistory -and @($Scenarios | Where-Object { $_ -notin 'graph','commit-details','branches','settings' }).Count) {
-    throw 'Rich history supports graph, commit-details, branches and settings only'
+if ($RichHistory -and @($Scenarios | Where-Object { $_ -notin 'graph','commands','switcher','commit-details','branches','settings' }).Count) {
+    throw 'Rich history supports graph, commands, switcher, commit-details, branches and settings only'
 }
 if ($LegacyClaude -and $AiProvider -ne 'Claude') { throw 'LegacyClaude requires the Claude fixture provider' }
 if(@($Scenarios|Where-Object{$_-in@('branches-hierarchy','cleanup-review')}).Count){
@@ -243,7 +243,7 @@ try {
         $settingsDir = Join-Path $env:LOCALAPPDATA 'git-rustle'
         New-Item -ItemType Directory -Path $settingsDir -Force | Out-Null
         @{ theme = $(if ($scenario -eq 'theme-toggle') { 'dark' } else { $Theme }) } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $settingsDir 'appearance.json')
-        if ($RichHistory) {
+        if ($RichHistory -or $scenario -eq 'switcher') {
             $pins = @($fixture)
             foreach ($name in 'waypoint','field-notes','trailhead') {
                 $path = Join-Path $directory $name

@@ -19,6 +19,47 @@ pub(super) enum Dialog {
     Plan,
     Push,
 }
+fn review_labels(request: &Request) -> (&'static str, &'static str) {
+    match request {
+        Request::OnBranch { request, .. } | Request::OnConflict { request, .. } => {
+            review_labels(request)
+        }
+        Request::ApplyStash(_) => ("Apply and keep stash", "Apply & keep"),
+        Request::PopStash(_) => ("Apply and drop stash", "Apply & drop"),
+        Request::DropStash(_) => ("Delete stash", "Delete stash"),
+        Request::Abort => ("Abort operation", "Abort operation"),
+        Request::Skip => ("Skip commit", "Skip commit"),
+        Request::Resolve { .. } => ("Replace conflicted file", "Replace & stage"),
+        Request::CherryPick(_) => ("Review cherry-pick", "Cherry-pick"),
+        Request::Interactive { .. } => ("Review rebase", "Start rebase"),
+        Request::Cleanup(_) => ("Review local cleanup", "Remove selected"),
+        Request::OptimizeStorage => ("Optimize storage", "Optimize"),
+        Request::MoveTo(_) => ("Restore repository", "Restore"),
+        _ => ("Review Git operation", "Confirm"),
+    }
+}
+
+fn invalid_ref_name(dialog: Dialog, name: &str, old: &str) -> Option<&'static str> {
+    if dialog == Dialog::Rename && name == old {
+        return Some("Enter a different name for this branch.");
+    }
+    if dialog == Dialog::CreateTag && name.len() > 1024 {
+        return Some("Tag names can be up to 1,024 bytes.");
+    }
+    if !name.is_empty()
+        && (name.starts_with('-')
+            || name == "HEAD"
+            || gix::validate::reference::name_partial(name.into()).is_err())
+    {
+        return Some(if dialog == Dialog::CreateTag {
+            "Choose a valid tag name, such as v1.2.0."
+        } else {
+            "Choose a valid branch name, such as feature/search."
+        });
+    }
+    None
+}
+
 #[derive(Clone)]
 pub(super) enum Action {
     Open(Dialog, String, String),
@@ -47,6 +88,7 @@ pub(super) enum Action {
 }
 pub(super) struct Panel {
     pub tab: Option<Tab>,
+    pub(super) pull_blocked: bool,
     name: Entity<InputState>,
     _name_subscription: Subscription,
     annotation: Option<Entity<InputState>>,
@@ -106,8 +148,15 @@ impl SelectItem for CommitAction {
     }
 }
 impl Panel {
+    pub(super) fn dismiss_history_review(&mut self) {
+        self.history_clear = false;
+    }
+
     pub(super) fn modal_open(&self) -> bool {
-        self.dialog.is_some() || self.confirmation.is_some() || self.history_clear
+        self.dialog.is_some()
+            || self.confirmation.is_some()
+            || self.history_clear
+            || self.pull_blocked
     }
     pub fn summary(&self) -> String {
         format!(
@@ -126,7 +175,9 @@ impl Panel {
         )
     }
     pub fn dismiss(&mut self) -> bool {
-        self.dialog.take().is_some() || self.confirmation.take().is_some()
+        std::mem::take(&mut self.pull_blocked)
+            || self.dialog.take().is_some()
+            || self.confirmation.take().is_some()
     }
 
     pub fn new(window: &mut Window, cx: &mut Context<Desktop>) -> Self {
@@ -138,6 +189,7 @@ impl Panel {
         });
         Self {
             tab: None,
+            pull_blocked: false,
             name,
             _name_subscription: subscription,
             annotation: None,
@@ -384,9 +436,14 @@ impl Desktop {
                     .head_id()
                     .map(|id| id.to_string())
                     .unwrap_or_default();
+                let initial = if dialog == Dialog::Rename {
+                    self.operations.target.clone()
+                } else {
+                    String::new()
+                };
                 self.operations
                     .name
-                    .update(cx, |s, cx| s.set_value("", window, cx));
+                    .update(cx, |s, cx| s.set_value(initial, window, cx));
                 if dialog == Dialog::CreateTag && self.operations.annotation.is_none() {
                     let annotation = cx.new(|cx| {
                         InputState::new(window, cx)
@@ -418,6 +475,12 @@ impl Desktop {
             Action::Submit => {
                 let target = self.operations.target.clone();
                 let name = self.operations.name.read(cx).value().trim().to_string();
+                if let Some(dialog @ (Dialog::Create | Dialog::Rename | Dialog::CreateTag)) =
+                    self.operations.dialog
+                    && (name.is_empty() || invalid_ref_name(dialog, &name, &target).is_some())
+                {
+                    return;
+                }
                 let request = match self.operations.dialog {
                     Some(Dialog::Create) => Some(Request::CreateAndCheckout { name, target }),
                     Some(Dialog::CreateTag) => {
@@ -513,6 +576,7 @@ impl Desktop {
                 Some(Request::ClearHistory)
             }
             Action::Cancel => {
+                self.operations.pull_blocked = false;
                 self.operations.confirmation = None;
                 self.operations.dialog = None;
                 None
@@ -557,6 +621,12 @@ impl Desktop {
                             .join("\n")
                     ),
                 ));
+                None
+            }
+            // The worker requires a clean tree. Offer the safe ways forward
+            // without starting a request that's already known to fail.
+            Action::Pull if self.engine.app.pending.exists() => {
+                self.operations.pull_blocked = true;
                 None
             }
             Action::Pull => Some(Request::Pull),
@@ -1086,6 +1156,53 @@ impl Desktop {
         }
     }
     pub(super) fn operations_overlay(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.operations.pull_blocked {
+            let pending = &self.engine.app.pending;
+            let conflict = self.engine.operations.conflict.is_some();
+            let message = if conflict || pending.snapshot.conflicts {
+                "Resolve the conflicts in your working tree before pulling."
+            } else if !pending.exists() {
+                "Your working tree is now clean. Close this panel and pull again."
+            } else {
+                "Pull needs a clean working tree. Commit your changes or set them aside in a stash, then pull again."
+            };
+            let actions = dialog_actions()
+                .child(self.op_button("pull-cancel", "Cancel", Action::Cancel, cx))
+                .when(
+                    pending.exists() && !conflict && !pending.snapshot.conflicts,
+                    |r| {
+                        r.child(Button::new("pull-stash").label("Stash changes…").on_click(
+                            cx.listener(|v, _, window, cx| {
+                                v.operations.pull_blocked = false;
+                                v.stash_action(stashes::Action::Create, window, cx);
+                            }),
+                        ))
+                    },
+                )
+                .when(pending.exists() || conflict, |r| {
+                    r.child(
+                        Button::new("pull-review")
+                            .primary()
+                            .label(if conflict {
+                                "Resolve conflicts"
+                            } else {
+                                "Review changes"
+                            })
+                            .on_click(cx.listener(move |v, _, window, cx| {
+                                v.operations.pull_blocked = false;
+                                if conflict {
+                                    v.action(super::Action::Tab(Tab::Conflicts), window, cx);
+                                } else {
+                                    v.show_changes(window, cx);
+                                }
+                            })),
+                    )
+                });
+            return Some(
+                dialog_overlay(dialog_body("Before you pull").child(message).child(actions))
+                    .into_any_element(),
+            );
+        }
         if let Some(dialog) = self.operations.dialog {
             let op = &self.operations;
             let (title, detail, submit) = match dialog {
@@ -1095,7 +1212,7 @@ impl Desktop {
                         "Create and switch to a local branch at {}. Pending changes will be carried over when safe; Git will refuse if files would be overwritten.",
                         op.label
                     ),
-                    "Create and checkout",
+                    "Create & switch",
                 ),
                 Dialog::CreateTag => (
                     "Create tag",
@@ -1127,7 +1244,11 @@ impl Desktop {
                         "Move {} to {}. Choose how to handle the index and working files. Undo can restore the previous state.",
                         op.current_branch, op.label
                     ),
-                    "Reset branch",
+                    match op.reset_mode {
+                        ResetMode::Soft => "Soft reset",
+                        ResetMode::Mixed => "Mixed reset",
+                        ResetMode::Hard => "Hard reset",
+                    },
                 ),
                 Dialog::Merge => (
                     "Merge into your branch",
@@ -1243,7 +1364,10 @@ impl Desktop {
                     if push.risk != PushRisk::Trivial {
                         body = body.child(push.explanation.clone());
                     }
-                    body = body.child(caption("Pushing clears undo history."));
+                    body = body.child(
+                        caption("Pushing clears local undo history.")
+                            .text_color(rgb(palette().warning)),
+                    );
                 } else {
                     body = body.child(row().child(icon("shield-alert").size(px(32.)).text_color(rgb(palette().removed))).child("Could not verify this push"))
                         .child(self.engine.operation_status.clone()).child(caption("No push was sent. Check your remote and authentication, then try again."));
@@ -1270,19 +1394,27 @@ impl Desktop {
                             )),
                     );
                 }
+                if dialog == Dialog::Merge {
+                    body = body.child(caption("Git will fast-forward if possible or create a merge commit. You can resolve any conflicts here."));
+                }
+                if dialog == Dialog::Plan {
+                    body = body.child(caption("Prepare an editable replay plan. Your branch stays unchanged until you review and start the rebase."));
+                }
                 if dialog == Dialog::Rebase {
                     body = body.child(
-                        caption("Rewrites commit IDs; a force push may be required.")
-                            .text_color(rgb(palette().accent)),
+                        caption(
+                            "Rewrites commit IDs. You may need to force push with lease afterward.",
+                        )
+                        .text_color(rgb(palette().accent)),
                     );
                 }
                 if dialog == Dialog::Delete {
                     body = body
-                        .child(caption("Deletes the local branch. Remote branch retained."))
+                        .child(caption("Removes the local branch. Remote branches stay intact. You can undo this in History."))
                         .child(
                             Checkbox::new("delete-unmerged")
                                 .checked(op.force_delete)
-                                .label("Delete even if the branch has unmerged commits")
+                                .label("Delete even if the branch has unmerged commits" )
                                 .on_click(cx.listener(|v, checked: &bool, w, cx| {
                                     v.operation_action(Action::ForceDelete(*checked), w, cx)
                                 })),
@@ -1303,35 +1435,77 @@ impl Desktop {
                         (
                             ResetMode::Hard,
                             "Hard",
-                            "Discard staged and working changes. Untracked files in the way may be removed.",
+                            "Discard tracked edits. May remove conflicting untracked files.",
                         ),
                     ] {
+                        let selected = op.reset_mode == mode;
                         body = body.child(
-                            column()
-                                .gap_1()
+                            row()
+                                .id(SharedString::from(format!("reset-{}", mode.flag())))
+                                .p_2()
+                                .rounded_lg()
+                                .border_1()
+                                .cursor_pointer()
+                                .border_color(rgb(if selected {
+                                    palette().accent
+                                } else {
+                                    palette().inspector_line
+                                }))
+                                .bg(rgb(if selected {
+                                    palette().selected
+                                } else {
+                                    palette().panel
+                                }))
+                                .hover(|s| {
+                                    s.bg(rgb(if selected {
+                                        palette().selected_hover
+                                    } else {
+                                        palette().hover
+                                    }))
+                                })
                                 .child(
-                                    Button::new(SharedString::from(format!(
-                                        "reset-{}",
-                                        mode.flag()
-                                    )))
-                                    .label(title)
-                                    .selected(op.reset_mode == mode)
-                                    .on_click(cx.listener(move |v, _, w, cx| {
-                                        v.operation_action(Action::ResetMode(mode), w, cx)
-                                    })),
+                                    div()
+                                        .w(px(60.))
+                                        .flex_shrink_0()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(title),
                                 )
-                                .child(caption(description)),
+                                .child(
+                                    caption(description)
+                                        .flex_1()
+                                        .when(mode == ResetMode::Hard, |s| {
+                                            s.text_color(rgb(palette().removed))
+                                        }),
+                                )
+                                .child(div().size(px(16.)).when(selected, |s| {
+                                    s.child(icon("check").text_color(rgb(palette().accent)))
+                                }))
+                                .on_click(cx.listener(move |v, _, w, cx| {
+                                    v.operation_action(Action::ResetMode(mode), w, cx)
+                                })),
                         );
                     }
                 }
                 if matches!(dialog, Dialog::Create | Dialog::CreateTag | Dialog::Rename) {
-                    body = body.child(themed_input(&op.name));
+                    let field = match dialog {
+                        Dialog::CreateTag => "Tag name",
+                        Dialog::Rename => "New branch name",
+                        _ => "Branch name",
+                    };
+                    let problem =
+                        invalid_ref_name(dialog, op.name.read(cx).value().trim(), &op.target);
+                    body = body
+                        .child(column().gap_1().child(caption(field)).child(themed_input(&op.name))
+                            .when_some(problem, |s, text| s.child(caption(text).text_color(rgb(palette().warning)))))
+                        .when(dialog == Dialog::Create, |s| s.child(caption("Switches to the new branch. Git carries over your pending changes when safe.")));
                 }
                 if dialog == Dialog::CreateTag {
-                    body = body.child(caption("Annotation (optional)")).child(
-                        themed_input(op.annotation.as_ref().expect("tag dialog annotation"))
-                            .h(px(100.)),
-                    );
+                    body = body
+                        .child(caption("Annotation · leave blank for a lightweight tag"))
+                        .child(
+                            themed_input(op.annotation.as_ref().expect("tag dialog annotation"))
+                                .h(px(100.)),
+                        );
                 }
                 if matches!(dialog, Dialog::Merge | Dialog::Rebase | Dialog::Plan) {
                     body = body.child(
@@ -1340,9 +1514,13 @@ impl Desktop {
                             .gap_2()
                             .rounded_lg()
                             .bg(rgb(palette().panel))
-                            .child(caption("Target"))
+                            .child(caption(match dialog {
+                                Dialog::Merge => "Merge changes from",
+                                Dialog::Plan => "Replay commits after",
+                                _ => "Replay commits onto",
+                            }))
                             .child(op.label.clone())
-                            .child(caption("Current branch"))
+                            .child(caption("Current branch to update"))
                             .child(op.current_branch.clone()),
                     );
                 }
@@ -1355,6 +1533,8 @@ impl Desktop {
                 );
             }
             let enabled = !self.engine.operation_busy
+                && !self.engine.repository_edit_busy
+                && !self.external_merge_busy()
                 && !self.engine.app.pending.busy
                 && !self.engine.app.branches.busy
                 && !self.engine.app.settings.saving
@@ -1364,18 +1544,52 @@ impl Desktop {
                         .as_ref()
                         .is_some_and(|p| p.risk != PushRisk::Blocked),
                     Dialog::Create | Dialog::CreateTag | Dialog::Rename => {
-                        !op.name.read(cx).value().trim().is_empty()
+                        let value = op.name.read(cx).value();
+                        !value.trim().is_empty()
+                            && invalid_ref_name(dialog, value.trim(), &op.target).is_none()
                     }
                     _ => true,
                 };
             body =
                 body.child(
                     dialog_actions()
+                        .when(
+                            dialog == Dialog::Push && !op.push_pending && !enabled,
+                            |s| {
+                                s.child(
+                                    Button::new("retry-push-check")
+                                        .small()
+                                        .ghost()
+                                        .label("Check again")
+                                        .disabled(
+                                            self.engine.operation_busy
+                                                || self.engine.repository_edit_busy,
+                                        )
+                                        .on_click(cx.listener(|v, _, w, cx| {
+                                            v.operation_action(
+                                                Action::Open(
+                                                    Dialog::Push,
+                                                    String::new(),
+                                                    String::new(),
+                                                ),
+                                                w,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                            },
+                        )
                         .child(self.op_button("dialog-cancel", "Cancel", Action::Cancel, cx))
                         .child(
                             Button::new("dialog-submit")
                                 .primary()
                                 .label(submit)
+                                .when(
+                                    dialog == Dialog::Delete
+                                        || (dialog == Dialog::Reset
+                                            && op.reset_mode == ResetMode::Hard),
+                                    |s| s.danger(),
+                                )
                                 .disabled(!enabled)
                                 .on_click(cx.listener(|v, _, w, cx| {
                                     v.operation_action(Action::Submit, w, cx)
@@ -1384,10 +1598,11 @@ impl Desktop {
                 );
             return Some(dialog_overlay(body).into_any_element());
         }
-        if let Some((_, text)) = &self.operations.confirmation {
+        if let Some((request, text)) = &self.operations.confirmation {
+            let (title, verb) = review_labels(request);
             return Some(
                 dialog_overlay(
-                    dialog_body("Review Git operation")
+                    dialog_body(title)
                         .relative()
                         .children(self.todo_probe(7))
                         .children(self.branch_cleanup_probe(6))
@@ -1415,7 +1630,7 @@ impl Desktop {
                                 .child(
                                     Button::new("operation-confirm")
                                         .primary()
-                                        .label("Confirm")
+                                        .label(verb)
                                         .disabled(
                                             self.engine.operation_busy
                                                 || self.engine.repository_edit_busy

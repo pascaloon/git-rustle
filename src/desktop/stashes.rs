@@ -10,6 +10,8 @@ pub(super) enum Action {
     Create,
     Save,
     Cancel,
+    Disarm,
+    Retry(Stash),
     Apply(Stash),
     Pop(Stash),
     Delete(Stash),
@@ -158,6 +160,94 @@ impl Desktop {
         })
         .detach();
     }
+    pub(super) fn stash_list_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.stashes.composing
+            || self.stashes.delete_armed.is_some()
+            || self.stashes.entries.is_empty()
+        {
+            return false;
+        }
+        let key = event.keystroke.key.as_str();
+        if !matches!(key, "up" | "down" | "home" | "end" | "enter") {
+            return false;
+        }
+        // Each selection can start a preview worker. Do not fan out on key repeat.
+        if event.is_held {
+            return true;
+        }
+        let current = self
+            .stashes
+            .entries
+            .iter()
+            .position(|s| Some(&s.oid) == self.stashes.selected.as_ref())
+            .unwrap_or(0);
+        let last = self.stashes.entries.len() - 1;
+        let next = match key {
+            "up" => current.saturating_sub(1),
+            "down" => (current + 1).min(last),
+            "home" => 0,
+            "end" => last,
+            _ => {
+                if self
+                    .stash_preview_file_count(&self.stashes.entries[current])
+                    .is_some_and(|n| n > 0)
+                {
+                    self.stash_action(
+                        Action::File(self.stashes.entries[current].clone(), 0),
+                        window,
+                        cx,
+                    );
+                }
+                return true;
+            }
+        };
+        self.stash_action(
+            Action::Select(self.stashes.entries[next].clone()),
+            window,
+            cx,
+        );
+        self.stashes.scroll.scroll_to_item(
+            next,
+            if next < current {
+                ScrollStrategy::Top
+            } else {
+                ScrollStrategy::Bottom
+            },
+        );
+        true
+    }
+
+    pub(super) fn stash_cancel_prompt(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.current_tab() != Tab::Stashes
+            || self.operations.modal_open()
+            || self.status_panel.is_some()
+            || self.context_menu.is_some()
+            || self.engine.app.checkout_confirmation.is_some()
+            || self.ai.show_result
+            || self.updates.open
+            || self.ref_storage.confirming
+        {
+            return false;
+        }
+        if self.stashes.delete_armed.is_some() {
+            self.stash_action(Action::Disarm, window, cx);
+        } else if self.stashes.composing {
+            self.stash_action(Action::Cancel, window, cx);
+        } else {
+            return false;
+        }
+        true
+    }
+
     pub(super) fn stash_action(
         &mut self,
         action: Action,
@@ -204,7 +294,17 @@ impl Desktop {
                     self.request_stashes();
                 }
             }
-            Action::Cancel => self.stashes.composing = false,
+            Action::Cancel => {
+                self.stashes.composing = false;
+                self.select_focus.focus(window);
+            }
+            Action::Disarm => {}
+            Action::Retry(stash) => {
+                if self.stashes.contains_identity(&stash) {
+                    self.stashes.previews.remove(&stash.oid);
+                    self.load_stash_preview(stash, cx);
+                }
+            }
             Action::Save => {
                 let message = self
                     .stashes
@@ -214,6 +314,7 @@ impl Desktop {
                 if self.engine.request_operation(Request::CreateStash(message)) {
                     self.stash_mutation_started();
                     self.stashes.composing = false;
+                    self.select_focus.focus(window);
                     if let Some(name) = &self.stashes.name {
                         name.update(cx, |name, cx| name.set_value("", window, cx));
                     }
@@ -244,6 +345,7 @@ impl Desktop {
             Action::CopySha(stash) => {
                 if self.stashes.contains_identity(&stash) {
                     cx.write_to_clipboard(ClipboardItem::new_string(stash.oid));
+                    self.feedback("Stash SHA copied", cx);
                 }
             }
             Action::Select(stash) => {
@@ -465,8 +567,12 @@ impl Desktop {
         let apply = stash.clone();
         let pop = stash.clone();
         let delete = stash.clone();
+        let confirm = stash.clone();
         let armed = self.stashes.delete_armed.as_ref() == Some(stash);
         let preview = self.stashes.previews.get(&stash.oid);
+        let pending = &self.engine.app.pending;
+        let dirty = pending.known && !pending.snapshot.files.is_empty();
+        let can_apply = enabled && !dirty;
         let copy = stash.clone();
         let oid = gix::ObjectId::from_hex(stash.oid.as_bytes()).ok();
         let author = preview
@@ -531,8 +637,8 @@ impl Desktop {
                         Button::new("selected-stash-apply")
                             .small()
                             .primary()
-                            .label("Apply…")
-                            .disabled(!enabled)
+                            .label("Apply & keep…")
+                            .disabled(!can_apply)
                             .tooltip("Apply changes and keep this stash")
                             .on_click(cx.listener(move |v, _, w, cx| {
                                 v.stash_action(Action::Apply(apply.clone()), w, cx)
@@ -541,8 +647,8 @@ impl Desktop {
                     .child(
                         Button::new("selected-stash-pop")
                             .small()
-                            .label("Pop…")
-                            .disabled(!enabled)
+                            .label("Apply & drop…")
+                            .disabled(!can_apply)
                             .tooltip("Remove the stash only after changes apply successfully")
                             .on_click(cx.listener(move |v, _, w, cx| {
                                 v.stash_action(Action::Pop(pop.clone()), w, cx)
@@ -554,16 +660,8 @@ impl Desktop {
                             .small()
                             .ghost()
                             .icon(gpui_component::Icon::default().path("rustle/trash"))
-                            .disabled(!enabled)
-                            .tooltip(if armed {
-                                "Confirm deleting this stash"
-                            } else {
-                                "Delete stash — two clicks"
-                            })
-                            .when(armed, |s| {
-                                s.text_color(rgb(palette().removed))
-                                    .bg(rgb(palette().removed_bg))
-                            })
+                            .disabled(!enabled || armed)
+                            .tooltip("Delete this stash…")
                             .on_click(cx.listener(move |v, _, w, cx| {
                                 v.stash_action(Action::Delete(delete.clone()), w, cx)
                             })),
@@ -571,10 +669,65 @@ impl Desktop {
             )
             .when(armed, |s| {
                 s.child(
-                    caption("Click trash again to delete this stash")
-                        .text_color(rgb(palette().removed))
-                        .px_4()
-                        .pb_2(),
+                    column()
+                        .mx_3()
+                        .mb_2()
+                        .p_2()
+                        .rounded_lg()
+                        .flex_shrink_0()
+                        .bg(rgb(palette().removed_bg))
+                        .gap_1()
+                        .child(
+                            caption(format!(
+                                "Delete {}? You can undo this in History.",
+                                stash.selector
+                            ))
+                            .text_color(rgb(palette().removed)),
+                        )
+                        .child(
+                            row()
+                                .justify_end()
+                                .child(
+                                    Button::new("cancel-delete-stash")
+                                        .small()
+                                        .ghost()
+                                        .label("Cancel")
+                                        .on_click(cx.listener(|v, _, w, cx| {
+                                            v.stash_action(Action::Disarm, w, cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("confirm-delete-stash")
+                                        .small()
+                                        .label("Delete stash")
+                                        .text_color(rgb(palette().removed))
+                                        .disabled(!enabled)
+                                        .on_click(cx.listener(move |v, _, w, cx| {
+                                            v.stash_action(Action::Delete(confirm.clone()), w, cx)
+                                        })),
+                                ),
+                        ),
+                )
+            })
+            .when(!armed && dirty && !self.stashes.composing, |s| {
+                s.child(
+                    row()
+                        .mx_3()
+                        .mb_2()
+                        .gap_1()
+                        .flex_shrink_0()
+                        .child(caption("Stash or commit your changes before applying.").flex_1())
+                        .child(
+                            Button::new("stash-before-apply")
+                                .small()
+                                .label("Stash…")
+                                .disabled(!enabled)
+                                .on_click(
+                                    cx.listener(|v, _, w, cx| {
+                                        v.stash_action(Action::Create, w, cx)
+                                    }),
+                                ),
+                        ),
                 )
             })
             .child(
@@ -589,12 +742,16 @@ impl Desktop {
                     .bg(rgb(palette().surface))
                     .border_1()
                     .border_color(rgb(palette().inspector_line))
+                    .when(matches!(preview, Some(Err(_))), |s| {
+                        s.child(div().child(stash.subject.clone()))
+                    })
                     .when_some(self.stashes.detail_text.as_ref(), |s, text| {
                         s.child(text.clone())
                     })
-                    .when(self.stashes.detail_text.is_none(), |s| {
-                        s.child(caption("Loading stash details…"))
-                    }),
+                    .when(
+                        self.stashes.detail_text.is_none() && !matches!(preview, Some(Err(_))),
+                        |s| s.child(caption("Loading stash details…")),
+                    ),
             )
             .child(
                 row()
@@ -676,7 +833,25 @@ impl Desktop {
                 ));
             }
             Some(Ok(_)) => panel = panel.child(caption("No file changes").p_4()),
-            Some(Err(error)) => panel = panel.child(caption(error.clone()).p_4()),
+            Some(Err(error)) => {
+                let retry = stash.clone();
+                panel = panel.child(
+                    column()
+                        .id("stash-preview-error")
+                        .p_3()
+                        .gap_2()
+                        .overflow_y_scroll()
+                        .child(caption(error.clone()).text_color(rgb(palette().removed)))
+                        .child(
+                            Button::new("retry-stash-preview")
+                                .small()
+                                .label("Retry preview")
+                                .on_click(cx.listener(move |v, _, w, cx| {
+                                    v.stash_action(Action::Retry(retry.clone()), w, cx)
+                                })),
+                        ),
+                );
+            }
             None => panel = panel.child(caption("Loading stash details and files…").p_4()),
         }
         panel.into_any_element()
@@ -685,12 +860,14 @@ impl Desktop {
         if !self.stashes.open {
             return None;
         }
-        let enabled = !self.external_merge_busy()
+        let enabled = !self.engine.repository_edit_busy
+            && !self.external_merge_busy()
             && !self.engine.operation_busy
             && !self.engine.app.pending.busy
             && !self.engine.app.branches.busy
             && !self.engine.app.settings.saving
             && self.engine.operations.conflict.is_none();
+        let count = self.engine.app.pending.snapshot.files.len();
         let can_create = enabled
             && self.engine.app.pending.known
             && !self.engine.app.pending.snapshot.files.is_empty();
@@ -736,6 +913,7 @@ impl Desktop {
                                     .flex_shrink_0(),
                             )
                             .on_click(cx.listener(move |v, _, w, cx| {
+                                v.select_focus.focus(w);
                                 v.stash_action(Action::Select(select.clone()), w, cx)
                             }));
                         line.into_any_element()
@@ -769,8 +947,9 @@ impl Desktop {
                                 .small()
                                 .label("New stash")
                                 .ghost()
-                                .icon(gpui_component::Icon::default().path("rustle/plus")).tooltip("New stash")
-                                .disabled(!can_create)
+                                .icon(gpui_component::Icon::default().path("rustle/plus"))
+                                .tooltip(if count == 0 { "No pending changes to stash" } else { "Set aside staged, unstaged and untracked files" })
+                                .disabled(!can_create || self.stashes.composing)
                                 .on_click(
                                     cx.listener(|v, _, w, cx| {
                                         v.stash_action(Action::Create, w, cx)
@@ -799,6 +978,7 @@ impl Desktop {
                             .rounded_lg()
                             .bg(rgb(palette().panel))
                             .gap_2()
+                            .child(caption(format!("Set aside {count} changed {} on {}. This includes staged, unstaged and untracked files.", if count == 1 { "file" } else { "files" }, self.current_branch())))
                             .child(
                                 themed_input(self.stashes.name.as_ref().unwrap())
                                     .disabled(!enabled),
@@ -821,6 +1001,7 @@ impl Desktop {
                                             .small()
                                             .ghost()
                                             .label("Cancel")
+                                            .tooltip("Close this form and keep the draft name (Esc)")
                                             .on_click(cx.listener(|v, _, w, cx| {
                                                 v.stash_action(Action::Cancel, w, cx)
                                             })),
@@ -843,7 +1024,7 @@ impl Desktop {
                                 "No saved changes yet"
                             })
                             .when(!self.stashes.requested && self.stashes.error.is_none(), |s| s.child(
-                                caption("Use New stash to set aside local changes without committing them.")
+                                caption(if count == 0 { "Your working tree is clean. New stash becomes available when you change a file." } else { "Use New stash to set aside local changes without committing them." })
                             ))
                     )
                 })

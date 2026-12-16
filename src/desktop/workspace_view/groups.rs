@@ -8,6 +8,10 @@ pub(super) enum Dialog {
 }
 
 impl Desktop {
+    pub(in crate::desktop) fn workspace_group_open(&self) -> bool {
+        self.workspaces.group_dialog.is_some()
+    }
+
     pub(super) fn edit_group(
         &mut self,
         id: Option<u64>,

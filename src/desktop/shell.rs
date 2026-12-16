@@ -54,7 +54,7 @@ fn window_controls(maximized: bool) -> Div {
 }
 
 impl Desktop {
-    fn current_tab(&self) -> Tab {
+    pub(super) fn current_tab(&self) -> Tab {
         let app = &self.engine.app;
         if self.composer.as_ref().is_some_and(|c| c.active) {
             Tab::Request
@@ -113,7 +113,11 @@ impl Desktop {
                             .small()
                             .ghost()
                             .icon(gpui_component::Icon::default().path("rustle/sidebar"))
-                            .tooltip("Toggle sidebar")
+                            .tooltip(if self.sidebar_width() > 100. || self.workspaces.expanded {
+                                "Collapse sidebar"
+                            } else {
+                                "Expand sidebar"
+                            })
                             .on_click(cx.listener(|v, _, _, cx| v.toggle_sidebar(cx))),
                     ),
             )
@@ -168,6 +172,22 @@ impl Desktop {
             .when(welcome, |s| s.child(drag_region()))
             .when(search, |s| s.child(self.search_box(compact, cx)))
             .child(
+                Button::new("quick-commands")
+                    .small()
+                    .ghost()
+                    .flex_shrink_0()
+                    .icon(gpui_component::Icon::default().path("rustle/command"))
+                    .when(!search, |button| button.label("Commands"))
+                    .child(
+                        caption("Ctrl+K")
+                            .px_1()
+                            .rounded_md()
+                            .bg(rgb(palette().panel)),
+                    )
+                    .tooltip("Commands and repositories  ·  Ctrl+K")
+                    .on_click(cx.listener(|v, _, window, cx| v.open_commands(window, cx))),
+            )
+            .child(
                 row()
                     .flex_1()
                     .h_full()
@@ -199,29 +219,78 @@ impl Desktop {
     pub(super) fn navigation(&self, expanded: bool, cx: &Context<Self>) -> Div {
         let app = &self.engine.app;
         let p = palette();
-        column().gap_1().flex_shrink_0().children(
-            [
-                (Tab::Graph, "graph", "Git Graph", p.accent),
-                (Tab::Branches, "branch", "Branches", p.colors[1]),
-                (Tab::Stashes, "stash", "Stashes", p.colors[2]),
-                (Tab::Cleanup, "broom", "Cleanup", p.colors[3]),
-                (Tab::Request, "branch-add", "New PR / MR", p.colors[6]),
-                (Tab::Rebase, "graph", "Interactive rebase", p.colors[5]),
-                (Tab::Conflicts, "diff", "Conflicts", p.removed),
-                (Tab::Diff, "diff", "Diff", p.colors[8]),
-            ]
-            .into_iter()
-            .filter(|(tab, ..)| match tab {
-                Tab::Diff => app.parked_diff.is_some() || matches!(app.mode, Mode::Diff(_)),
-                Tab::Request => self.composer.is_some(),
-                Tab::Rebase => {
-                    self.operations.rebase_open || self.engine.operations.interactive_rebase
-                }
-                Tab::Conflicts => self.engine.operations.conflict.is_some(),
-                _ => true,
+        column()
+            .gap(px(if self.workspaces.short { 2. } else { 4. }))
+            .flex_shrink_0()
+            .child(self.nav_entry(Tab::Graph, "graph", "Git Graph", p.accent, expanded, cx))
+            .when(app.pending.exists(), |nav| {
+                nav.child(self.changes_entry(expanded, cx))
             })
-            .map(|(tab, name, label, tint)| self.nav_entry(tab, name, label, tint, expanded, cx)),
-        )
+            .children(
+                [
+                    (Tab::Branches, "branch", "Branches", p.colors[1]),
+                    (Tab::Stashes, "stash", "Stashes", p.colors[2]),
+                    (Tab::Cleanup, "broom", "Cleanup", p.colors[3]),
+                    (Tab::Request, "branch-add", "New PR / MR", p.colors[6]),
+                    (Tab::Rebase, "graph", "Interactive rebase", p.colors[5]),
+                    (Tab::Conflicts, "diff", "Conflicts", p.removed),
+                    (Tab::Diff, "diff", "Diff", p.colors[8]),
+                ]
+                .into_iter()
+                .filter(|(tab, ..)| match tab {
+                    Tab::Diff => app.parked_diff.is_some() || matches!(app.mode, Mode::Diff(_)),
+                    Tab::Request => self.composer.is_some(),
+                    Tab::Rebase => {
+                        self.operations.rebase_open || self.engine.operations.interactive_rebase
+                    }
+                    Tab::Conflicts => self.engine.operations.conflict.is_some(),
+                    _ => true,
+                })
+                .map(|(tab, name, label, tint)| {
+                    self.nav_entry(tab, name, label, tint, expanded, cx)
+                }),
+            )
+    }
+
+    fn changes_entry(&self, expanded: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let count = self.engine.app.pending.snapshot.files.len();
+        let p = palette();
+        row()
+            .id("local-changes")
+            .relative()
+            .children(self.workspace_changes_probe())
+            .h(px(if self.workspaces.short { 31. } else { 35. }))
+            .gap_0()
+            .flex_shrink_0()
+            .rounded_lg()
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(p.hover)))
+            .child(
+                row()
+                    .w(px(42.))
+                    .justify_center()
+                    .child(icon("file-text").size(px(17.)).text_color(rgb(p.warning))),
+            )
+            .when(expanded, |r| {
+                r.child(div().flex_1().child("Changes")).child(
+                    div()
+                        .mr_2()
+                        .px_2()
+                        .rounded_full()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(p.accent))
+                        .bg(rgb(p.selected))
+                        .child(count.to_string()),
+                )
+            })
+            .tooltip(move |w, cx| {
+                gpui_component::tooltip::Tooltip::new(format!(
+                    "Review and commit local changes ({count})  ·  Ctrl+4"
+                ))
+                .build(w, cx)
+            })
+            .on_click(cx.listener(|v, _, w, cx| v.show_changes(w, cx)))
     }
 
     pub(super) fn settings_entry(&self, expanded: bool, cx: &Context<Self>) -> Stateful<Div> {
@@ -264,8 +333,16 @@ impl Desktop {
                     .child(icon(name).size(px(17.)).text_color(rgb(tint))),
             )
             .when(expanded, |s| s.child(label))
-            .when(!expanded, |s| {
-                s.tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(label).build(w, cx))
+            .tooltip(move |w, cx| {
+                let hint = match tab {
+                    Tab::Graph => "Git Graph  ·  Ctrl+1",
+                    Tab::Branches => "Branches  ·  Ctrl+2",
+                    Tab::Stashes => "Stashes  ·  Ctrl+3",
+                    Tab::Settings => "Settings  ·  Ctrl+,",
+                    Tab::Cleanup => "Review branches and tags for cleanup",
+                    _ => label,
+                };
+                gpui_component::tooltip::Tooltip::new(hint).build(w, cx)
             })
             .on_click(cx.listener(move |v, _, w, cx| {
                 v.workspaces.welcome = false;

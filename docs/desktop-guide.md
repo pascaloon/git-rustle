@@ -6,6 +6,28 @@ Pass a repository or any directory inside it on the command line. Use
 `--no-cache` to skip persistent cache reads and writes for that session. Outside
 a repository, the welcome screen lists recent projects and offers a folder picker.
 
+## Find commands and switch repositories
+
+Press **Ctrl+K** or click the keyboard icon in the title bar. Type part of
+an action, a repository name or its path. The list adapts to the current view.
+Use ↑ and ↓ to select a result, Enter to open it and Esc to return to where
+you were typing. **Ctrl+P** limits the list to repositories and the folder
+picker. **Ctrl+O** opens the picker directly.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+1 / Ctrl+2 / Ctrl+3 | Git Graph / Branches / Stashes |
+| Ctrl+4 | Return to pending changes, or HEAD in a clean checkout |
+| Ctrl+, | Settings |
+| ↑ / ↓ | Select an adjacent commit, branch or stash |
+| Enter | Open a diff, locate a branch in the graph or inspect a stash |
+| Ctrl+Enter in Branches | Review checkout of the selected branch |
+| Ctrl+Enter in a commit field | Commit the checked files |
+| F7 / Shift+F7 | Next / previous visible file in an unfiltered diff |
+| F3 / Shift+F3 | Next / previous diff search match |
+
+From Home, use **Resume** or Esc to return to your current checkout.
+
 ## Pin repositories to your workspace
 
 The left sidebar shows your pinned checkouts as icons. Hover over the sidebar to
@@ -33,7 +55,7 @@ selects **Pending changes**. Click **HEAD** to return to the checked-out commit.
 Select a commit to see its message, author, parents, and changed files.
 Double-click it for a side-by-side diff against its first parent. Ctrl+click
 to select more commits and expand their details. With exactly two selected,
-right-click to compare them. **Diff against branch base** shows what changed
+press Enter to compare them. **Compare with base…** shows what changed
 since the selected commit and the base branch last shared an ancestor.
 
 In **Diff**, pick a file in the tree. Drag to copy text from either side, or
@@ -66,7 +88,13 @@ return to the graph.
 files to commit their current working contents, including any unstaged edits.
 Unchecked files retain their index entries. Enter a commit message and, if you
 want to commit on a new branch, a new branch name. Your draft survives opening
-a diff or a failed commit.
+a diff or a failed commit. Use **View diff** to review the files and change
+their checkboxes. Return with **Changes** or Esc to finish your message.
+The commit button shows how many files will be included. The hint below it
+explains what is missing if the button is disabled.
+
+Pull requires a clean working tree. If you have pending changes, the pull
+dialog lets you review them or start a stash. Pull again when you're ready.
 
 To discard one file, right-click it, choose **Discard file**, then click the
 confirmation. This restores both the index and working copy to HEAD, or removes
@@ -74,10 +102,25 @@ a new file. Undo can recover it. To set the whole change aside instead,
 right-click **Pending changes** and choose **Stash changes…**. See
 [stashes and recovery](git-operations.md#stashes).
 
+## Restore work
+
+Open **Stashes** with Ctrl+3 and select an entry to inspect its files.
+Choose **Apply & keep…** to leave the stash available for another use.
+**Apply & drop…** removes the stash after a successful application.
+
+Use **History** in the status bar to see recoverable local operations.
+**Undo** and **Redo** move one step. Choose **Restore…** on a specific
+entry to review how many steps will change before continuing.
+
 ## Browse remote branches
 
-Double-click a branch in **Branches** to locate its tip or preview its remote
-history. GitHub and GitLab previews use read-only requests and leave your local
+Select a branch and use **Show in graph** to locate its tip or preview its remote
+history without switching the working tree. **Check out…** opens a separate
+review. **Actions** offers branch creation, integration and other operations
+available for the selected branch.
+
+Double-clicking a branch also opens its history. GitHub and GitLab previews
+use read-only requests and leave your local
 refs and working tree alone. If the server has moved since your last fetch,
 a cloud badge marks its current tip and the ordinary remote badge marks your
 locally fetched tip.

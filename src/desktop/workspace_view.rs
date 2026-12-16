@@ -47,12 +47,12 @@ impl SidebarControl {
 
 #[derive(Default)]
 pub(super) struct State {
-    store: Store,
+    pub(super) store: Store,
     loaded: bool,
     pub(super) saving: bool,
     pub(super) opening: bool,
     pub(super) welcome: bool,
-    expanded: bool,
+    pub(super) expanded: bool,
     docked: bool,
     collapsed: bool,
     pub(super) short: bool,
@@ -83,7 +83,7 @@ impl Desktop {
         .detach();
     }
 
-    fn repository_switch_busy(&self) -> bool {
+    pub(super) fn repository_switch_busy(&self) -> bool {
         self.engine.switching_blocked()
             || self.external_merge_busy()
             || self
@@ -107,9 +107,7 @@ impl Desktop {
             .repository_root()
             .is_some_and(|root| same(root, &path))
         {
-            self.workspaces.welcome = false;
-            self.notice.clear();
-            cx.notify();
+            self.resume_repository(cx);
             return;
         }
         if self.repository_switch_busy() {
@@ -181,6 +179,7 @@ impl Desktop {
         self.cleanup = Default::default();
         self.branch_views = Default::default();
         self.status_panel = None;
+        self.feedback = None;
         self.context_menu = None;
         self.context_menu_group = None;
         self.pending_discard = None;
@@ -333,7 +332,15 @@ impl Desktop {
         self.change_workspace(change, cx);
     }
 
-    fn show_welcome(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn resume_repository(&mut self, cx: &mut Context<Self>) {
+        if !self.engine.landing() && !self.workspaces.opening {
+            self.workspaces.welcome = false;
+            self.notice.clear();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn show_welcome(&mut self, cx: &mut Context<Self>) {
         self.workspaces.welcome = true;
         self.workspaces.header_hovered = false;
         self.notice.clear();
@@ -368,6 +375,14 @@ impl Desktop {
 
     pub(super) fn workspace_recent_probe(&self) -> Option<AnyElement> {
         self.workspace_probe(scenario::Part::Recents, false)
+    }
+
+    pub(super) fn workspace_resume_probe(&self) -> Option<AnyElement> {
+        self.workspace_probe(scenario::Part::Resume, false)
+    }
+
+    pub(super) fn workspace_changes_probe(&self) -> Option<AnyElement> {
+        self.workspace_probe(scenario::Part::Changes, self.engine.app.pending.selected)
     }
 
     pub(super) fn workspace_hover_changed(&mut self, window: &Window) {
@@ -428,7 +443,11 @@ impl Desktop {
         let store = &self.workspaces.store;
         let mut group_offset = store.repositories.len();
         let mut duplicates = HashMap::new();
-        for path in store.pins() {
+        let mut active_pin = None;
+        for (i, path) in store.pins().enumerate() {
+            if active_pin.is_none() && current.is_some_and(|root| same(root, path)) {
+                active_pin = Some(i);
+            }
             *duplicates.entry(repo_name(path)).or_insert(0) += 1;
         }
         column()
@@ -471,7 +490,10 @@ impl Desktop {
                                 expanded.then(|| ("Home".into(), None)),
                             ))
                             .tooltip(|window, cx| {
-                                gpui_component::tooltip::Tooltip::new("Home").build(window, cx)
+                                gpui_component::tooltip::Tooltip::new(
+                                    "Home and recent repositories",
+                                )
+                                .build(window, cx)
                             })
                             .on_click(cx.listener(|v, _, _, cx| v.show_welcome(cx))),
                     )
@@ -516,6 +538,12 @@ impl Desktop {
                                 window,
                                 cx,
                             )
+                            .w(px(92.))
+                            .flex_basis(px(92.))
+                            .gap_1()
+                            .text_size(px(12.))
+                            .text_color(rgb(colors.muted))
+                            .child("New group")
                             .on_click(cx.listener(|v, _, w, cx| v.edit_group(None, w, cx))),
                         )
                     }),
@@ -528,28 +556,16 @@ impl Desktop {
                     .overflow_x_hidden()
                     .gap_1()
                     .when(
-                        expanded && store.groups.is_empty() && store.repositories.is_empty(),
+                        expanded
+                            && current.is_none()
+                            && store.groups.is_empty()
+                            && store.repositories.is_empty(),
                         |list| {
-                            if let Some(path) = current {
-                                let path = path.to_path_buf();
-                                list.child(
-                                    Button::new("pin-current")
-                                        .small()
-                                        .ghost()
-                                        .label("Pin this repository")
-                                        .icon(gpui_component::Icon::default().path("rustle/plus"))
-                                        .disabled(!self.workspaces.loaded || self.workspaces.saving)
-                                        .on_click(cx.listener(move |v, _, _, cx| {
-                                            v.toggle_pin(path.clone(), cx)
-                                        })),
-                                )
-                            } else {
-                                list.child(
-                                    caption("Pin a recent repository to keep it here.")
-                                        .px_3()
-                                        .py_1(),
-                                )
-                            }
+                            list.child(
+                                caption("Pin a recent repository to keep it here.")
+                                    .px_3()
+                                    .py_1(),
+                            )
                         },
                     )
                     .when(
@@ -557,7 +573,7 @@ impl Desktop {
                         |list| list.child(self.group_heading(None, window, cx)),
                     )
                     .children(store.repositories.iter().enumerate().map(|(i, path)| {
-                        self.workspace_pin(i, path, current, &duplicates, window, cx)
+                        self.workspace_pin(i, path, active_pin, &duplicates, window, cx)
                     }))
                     .children(store.groups.iter().map(|group| {
                         let start = group_offset;
@@ -570,13 +586,31 @@ impl Desktop {
                                 self.workspace_pin(
                                     start + i,
                                     path,
-                                    current,
+                                    active_pin,
                                     &duplicates,
                                     window,
                                     cx,
                                 )
                             }))
-                    })),
+                    }))
+                    .when_some(
+                        current.filter(|_| expanded && active_pin.is_none()),
+                        |list, path| {
+                            let path = path.to_path_buf();
+                            list.child(
+                                Button::new("pin-current")
+                                    .small()
+                                    .ghost()
+                                    .flex_shrink_0()
+                                    .label("Pin this repository")
+                                    .icon(gpui_component::Icon::default().path("rustle/pin"))
+                                    .disabled(!self.workspaces.loaded || self.workspaces.saving)
+                                    .on_click(cx.listener(move |v, _, _, cx| {
+                                        v.toggle_pin(path.clone(), cx)
+                                    })),
+                            )
+                        },
+                    ),
             )
             .child(
                 row()
@@ -593,9 +627,13 @@ impl Desktop {
                             .justify_center()
                             .child(icon("folder").size(px(17.)).text_color(rgb(colors.warning))),
                     )
-                    .when(expanded, |s| s.child("Open repository"))
+                    .when(expanded, |s| {
+                        s.child(div().flex_1().child("Open repository"))
+                            .child(caption("Ctrl+O").mr_2())
+                    })
                     .tooltip(|w, cx| {
-                        gpui_component::tooltip::Tooltip::new("Open repository").build(w, cx)
+                        gpui_component::tooltip::Tooltip::new("Open repository  ·  Ctrl+O")
+                            .build(w, cx)
                     })
                     .on_click(cx.listener(|v, _, w, cx| v.pick_directory(w, cx))),
             )
@@ -608,14 +646,14 @@ impl Desktop {
         &self,
         i: usize,
         path: &Path,
-        current: Option<&Path>,
+        active_pin: Option<usize>,
         duplicates: &HashMap<String, usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let expanded = self.workspaces.docked || self.workspaces.expanded;
         let can_open = !self.workspaces.opening && !self.picking_directory;
-        let selected = !self.workspaces.welcome && current.is_some_and(|root| same(root, path));
+        let selected = !self.workspaces.welcome && active_pin == Some(i);
         let name = repo_name(path);
         let parent = duplicates
             .get(&name)
@@ -653,7 +691,7 @@ impl Desktop {
                 item.child(
                     self.sidebar_icon(
                         SidebarControl::Unpin(i),
-                        "close",
+                        "pinned",
                         "Unpin repository",
                         enabled,
                         window,

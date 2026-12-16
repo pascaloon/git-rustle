@@ -2,14 +2,71 @@
 use super::*;
 
 impl Desktop {
-    fn history_enabled(&self) -> bool {
-        !self.engine.operation_busy
+    pub(in crate::desktop) fn history_enabled(&self) -> bool {
+        !self.engine.repository_edit_busy
+            && !self.external_merge_busy()
+            && !self.engine.operation_busy
+            && self.engine.app.checkout_request.is_none()
+            && self.engine.app.pending.request.is_none()
             && !self.engine.app.pending.busy
             && !self.engine.app.branches.busy
             && !self.engine.app.settings.saving
             && self.engine.operations.conflict.is_none()
             && !self.engine.operations.interactive_rebase
     }
+    pub(in crate::desktop) fn history_step(
+        &mut self,
+        redo: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = &self.engine.operations;
+        if !self.history_enabled() || self.operations.modal_open() {
+            return;
+        }
+        let destination = if redo && view.cursor < view.labels.len() {
+            view.cursor + 1
+        } else if !redo && view.cursor > 0 {
+            view.cursor - 1
+        } else {
+            return;
+        };
+        self.operation_action(Action::Run(Request::MoveTo(destination)), window, cx);
+    }
+
+    fn review_restore(&mut self, position: usize, cx: &mut Context<Self>) {
+        let view = &self.engine.operations;
+        if !self.history_enabled()
+            || self.operations.modal_open()
+            || position == view.cursor
+            || position > view.labels.len()
+        {
+            return;
+        }
+        let label = position
+            .checked_sub(1)
+            .map_or("Initial state", |i| view.labels[i].as_str());
+        let steps = position.abs_diff(view.cursor);
+        let direction = if position < view.cursor {
+            "Undo"
+        } else {
+            "Redo"
+        };
+        self.operations.confirmation = Some((
+            Request::MoveTo(position),
+            format!(
+                "{direction} {steps} {} to restore this point?\n\n{label}\n\nThis restores local files, the index and references saved at this point. You can return to the current step in History.",
+                if steps == 1 {
+                    "operation"
+                } else {
+                    "operations"
+                }
+            ),
+        ));
+        self.status_panel = None;
+        cx.notify();
+    }
+
     pub(super) fn history_panel(&self, cx: &Context<Self>) -> AnyElement {
         let view = &self.engine.operations;
         let count = view.labels.len();
@@ -55,55 +112,61 @@ impl Desktop {
                             })),
                     ),
             )
-            .child(
-                row()
-                    .gap_2()
-                    .rounded_lg()
-                    .bg(rgb(palette().panel))
-                    .p_1()
-                    .child(
-                        Button::new("history-undo")
-                            .small()
-                            .ghost()
-                            .child(icon("undo"))
-                            .label("Undo")
-                            .disabled(!enabled || view.cursor == 0)
-                            .on_click(cx.listener(|v, _, window, cx| {
-                                let cursor = v.engine.operations.cursor;
-                                v.operation_action(
-                                    Action::Run(Request::MoveTo(cursor.saturating_sub(1))),
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    )
-                    .child(
-                        Button::new("history-redo")
-                            .small()
-                            .ghost()
-                            .child(icon("redo"))
-                            .label("Redo")
-                            .disabled(!enabled || view.cursor >= count)
-                            .on_click(cx.listener(|v, _, window, cx| {
-                                v.operation_action(
-                                    Action::Run(Request::MoveTo(v.engine.operations.cursor + 1)),
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        Button::new("history-clear")
-                            .small()
-                            .ghost()
-                            .label("Clear…")
-                            .disabled(!enabled || count == 0)
-                            .on_click(cx.listener(|v, _, window, cx| {
-                                v.operation_action(Action::ReviewClear, window, cx)
-                            })),
-                    ),
-            );
+            .when(count > 0, |s| {
+                s.child(
+                    row()
+                        .gap_2()
+                        .rounded_lg()
+                        .bg(rgb(palette().panel))
+                        .p_1()
+                        .child(
+                            Button::new("history-undo")
+                                .small()
+                                .ghost()
+                                .icon(gpui_component::Icon::default().path("rustle/undo"))
+                                .tooltip(
+                                    view.cursor
+                                        .checked_sub(1)
+                                        .and_then(|i| view.labels.get(i))
+                                        .map_or_else(
+                                            || "Nothing to undo".to_owned(),
+                                            |name| format!("Undo {name}"),
+                                        ),
+                                )
+                                .label("Undo")
+                                .disabled(!enabled || view.cursor == 0)
+                                .on_click(cx.listener(|v, _, window, cx| {
+                                    v.history_step(false, window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("history-redo")
+                                .small()
+                                .ghost()
+                                .icon(gpui_component::Icon::default().path("rustle/redo"))
+                                .tooltip(view.labels.get(view.cursor).map_or_else(
+                                    || "Nothing to redo".to_owned(),
+                                    |name| format!("Redo {name}"),
+                                ))
+                                .label("Redo")
+                                .disabled(!enabled || view.cursor >= count)
+                                .on_click(cx.listener(|v, _, window, cx| {
+                                    v.history_step(true, window, cx);
+                                })),
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            Button::new("history-clear")
+                                .small()
+                                .ghost()
+                                .label("Clear…")
+                                .disabled(!enabled || count == 0)
+                                .on_click(cx.listener(|v, _, window, cx| {
+                                    v.operation_action(Action::ReviewClear, window, cx)
+                                })),
+                        ),
+                )
+            });
         if self.operations.history_clear {
             panel = panel.child(
                 column()
@@ -153,7 +216,14 @@ impl Desktop {
                             .size(px(24.))
                             .text_color(rgb(palette().muted)),
                     )
-                    .child(div().text_size(px(14.)).child("No undo history")),
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("No undo history yet"),
+                    )
+                    .child(caption(
+                        "Recoverable actions in this repository will appear here.",
+                    )),
             );
         } else {
             let height = (count + 1).min(6) as f32 * 44.;
@@ -175,15 +245,17 @@ impl Desktop {
                             .scrollbar_show(ScrollbarShow::Always),
                     ),
                 )
-                .child(caption("Double-click a step to restore it.").px_1());
+                .child(caption("Choose Restore to review an earlier or later step.").px_1());
         }
         if !view.boundary.is_empty() {
             let detail = view.boundary.clone();
             panel = panel.child(
                 caption(view.boundary.clone())
                     .id("history-boundary")
-                    .truncate()
-                    .text_size(px(11.))
+                    .w_full()
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_size(px(12.))
                     .tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
                     }),
@@ -280,17 +352,30 @@ impl Desktop {
                         .child("Current"),
                 )
             })
-            .when(future, |r| r.child(caption("Redo").text_size(px(11.))))
+            .when(!current, |r| {
+                r.child(
+                    Button::new(("history-restore", position))
+                        .xsmall()
+                        .ghost()
+                        .icon(gpui_component::Icon::default().path(if future {
+                            "rustle/redo"
+                        } else {
+                            "rustle/undo"
+                        }))
+                        .label("Restore…")
+                        .disabled(!enabled)
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            cx.stop_propagation();
+                            v.review_restore(position, cx);
+                        })),
+                )
+            })
             .tooltip(move |window, cx| {
                 gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
             })
-            .on_click(cx.listener(move |v, event: &ClickEvent, window, cx| {
-                if event.click_count() == 2
-                    && v.history_enabled()
-                    && !v.operations.history_clear
-                    && position != v.engine.operations.cursor
-                {
-                    v.operation_action(Action::Run(Request::MoveTo(position)), window, cx);
+            .on_click(cx.listener(move |v, event: &ClickEvent, _, cx| {
+                if event.click_count() == 2 {
+                    v.review_restore(position, cx);
                 }
             }))
             .into_any_element()

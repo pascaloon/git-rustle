@@ -3,7 +3,7 @@ use super::*;
 
 impl Desktop {
     pub(super) fn pick_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.picking_directory {
+        if self.picking_directory || self.workspaces.opening {
             return;
         }
         self.picking_directory = true;
@@ -11,7 +11,7 @@ impl Desktop {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Open Directory".into()),
+            prompt: Some("Open repository".into()),
         });
         cx.spawn_in(window, async move |view, cx| {
             let result = paths.await;
@@ -108,41 +108,111 @@ impl Desktop {
                                         .text_color(rgb(color))
                                 }),
                             )
-                            .child(
-                                column()
-                                    .pl_6()
-                                    .items_start()
-                                    .gap_3()
-                                    .child(
-                                        div()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_size(px(27.))
-                                            .child("Repositories"),
-                                    )
-                                    .child(
-                                        Button::new("open-directory")
-                                            .primary()
-                                            .icon(
-                                                gpui_component::Icon::default()
-                                                    .path("rustle/folder"),
-                                            )
-                                            .label(if loading {
-                                                "Opening…"
-                                            } else {
-                                                "Open repository"
-                                            })
-                                            .disabled(loading || self.picking_directory)
-                                            .on_click(
-                                                cx.listener(|v, _, w, cx| v.pick_directory(w, cx)),
-                                            ),
-                                    ),
-                            ),
+                            .child(self.repository_actions(loading, cx)),
                     )
                     .when(!self.notice.is_empty(), |s| {
                         s.child(caption(self.notice.clone()).text_color(rgb(palette().removed)))
                     })
                     .child(self.recent_repositories(loading, cx)),
             )
+    }
+
+    fn repository_actions(&self, loading: bool, cx: &Context<Self>) -> Div {
+        let disabled = loading || self.picking_directory;
+        let open = Button::new("open-directory")
+            .icon(gpui_component::Icon::default().path("rustle/folder"))
+            .tooltip("Open a local Git repository  ·  Ctrl+O")
+            .label(if loading {
+                "Opening…"
+            } else {
+                "Open repository"
+            })
+            .disabled(disabled)
+            .on_click(cx.listener(|v, _, w, cx| v.pick_directory(w, cx)));
+        let body = column().pl_6().w(px(370.)).items_start().gap_2();
+        let Some(root) = self.engine.repository_root() else {
+            return body
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(27.))
+                        .child("Repositories"),
+                )
+                .child(row().child(open.primary()).child(caption("Ctrl+O")));
+        };
+        let app = &self.engine.app;
+        let branch = app
+            .refs
+            .as_ref()
+            .and_then(|r| r.head_branch.as_deref())
+            .unwrap_or("HEAD");
+        let count = app.pending.snapshot.files.len();
+        let state = if app.pending.error && count == 0 {
+            "Status unavailable".into()
+        } else if !app.pending.known {
+            "Checking changes…".into()
+        } else {
+            match count {
+                0 => "Working tree clean".into(),
+                1 => "1 changed file".into(),
+                _ => format!("{count} changed files"),
+            }
+        };
+        let path = crate::recent::display_path(root);
+        let mut title = workspace_view::repo_name(root);
+        if self.engine.recents.iter().any(|recent| {
+            recent.file_name() == root.file_name() && !crate::recent::same(recent, root)
+        }) {
+            title.push_str("  ·  ");
+            title.push_str(&workspace_view::checkout_parent(root));
+        }
+        body.child(
+            row()
+                .w_full()
+                .child(
+                    div()
+                        .id("resume-title")
+                        .text_size(px(23.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_ellipsis()
+                        .child(title)
+                        .tooltip(move |w, cx| {
+                            gpui_component::tooltip::Tooltip::new(path.clone()).build(w, cx)
+                        }),
+                )
+                .child(self.pin_button("resume-pin", root, cx)),
+        )
+        .child(
+            row()
+                .gap_1()
+                .child(
+                    icon("branch")
+                        .size(px(14.))
+                        .text_color(rgb(palette().muted)),
+                )
+                .child(caption(branch.to_owned()).max_w(px(160.)).text_ellipsis())
+                .child(caption("·"))
+                .child(caption(state)),
+        )
+        .child(
+            row()
+                .pt_1()
+                .child(
+                    div()
+                        .relative()
+                        .children(self.workspace_resume_probe())
+                        .child(
+                            Button::new("resume-workspace")
+                                .primary()
+                                .icon(gpui_component::Icon::default().path("rustle/back"))
+                                .label("Resume")
+                                .tooltip("Return to your current view  ·  Esc")
+                                .disabled(disabled)
+                                .on_click(cx.listener(|v, _, _, cx| v.resume_repository(cx))),
+                        ),
+                )
+                .child(open),
+        )
     }
 
     fn recent_repositories(&self, loading: bool, cx: &mut Context<Self>) -> Div {
@@ -159,7 +229,21 @@ impl Desktop {
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Recently opened"),
-                    ),
+                    )
+                    .child(div().flex_1())
+                    .when(!self.engine.recents.is_empty() || self.workspaces.store.pins().next().is_some(), |r| {
+                        r.child(
+                            Button::new("find-repository")
+                                .small()
+                                .ghost()
+                                .icon(gpui_component::Icon::default().path("rustle/search"))
+                                .label("Find repository")
+                                .child(caption("Ctrl+P").px_1().rounded_md().bg(rgb(palette().panel)))
+                                .disabled(loading || self.picking_directory || self.repository_switch_busy())
+                                .tooltip("Search pinned and recent repositories by name or path  ·  Ctrl+P")
+                                .on_click(cx.listener(|v, _, w, cx| v.open_repository_commands(w, cx))),
+                        )
+                    }),
             )
             .when(self.engine.recents_loading, |s| {
                 s.child(caption("Loading recent repositories…"))
@@ -207,6 +291,10 @@ impl Desktop {
                         let open_path = path.clone();
                         let forget_path = path.clone();
                         let name = workspace_view::repo_name(path);
+                        let active = self
+                            .engine
+                            .repository_root()
+                            .is_some_and(|root| crate::recent::same(root, path));
                         row()
                             .flex_shrink_0()
                             .gap_1()
@@ -239,10 +327,22 @@ impl Desktop {
                                             .flex_1()
                                             .overflow_hidden()
                                             .child(
-                                                div()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .truncate()
-                                                    .child(name),
+                                                row()
+                                                    .child(
+                                                        div()
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_ellipsis()
+                                                            .child(name),
+                                                    )
+                                                    .when(active, |r| {
+                                                        r.child(
+                                                            caption("Current")
+                                                                .px_2()
+                                                                .rounded_full()
+                                                                .text_color(rgb(palette().accent))
+                                                                .bg(rgb(palette().selected)),
+                                                        )
+                                                    }),
                                             )
                                             .child(
                                                 caption(crate::recent::display_path(path))
@@ -266,7 +366,7 @@ impl Desktop {
                                     .small()
                                     .ghost()
                                     .icon(gpui_component::Icon::default().path("rustle/close"))
-                                    .tooltip("Forget repository")
+                                    .tooltip("Remove from Recents. Files and pins stay in place.")
                                     .disabled(loading || self.engine.recents_loading)
                                     .on_click(cx.listener(move |v, _, _, cx| {
                                         v.engine.forget_repository(forget_path.clone());

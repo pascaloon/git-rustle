@@ -749,12 +749,41 @@ impl Desktop {
                 "disposable graph feature fixture"
             );
             assert!(app.refs.as_ref().unwrap().head_branch.is_none());
+            let disabled = self.graph_features.paints.borrow().get(&(0, 17)).copied();
+            let Some(disabled) = disabled else { return };
+            assert!(disabled.size.width > px(50.) && disabled.size.height > px(16.));
+            assert!(disabled.right() <= window.viewport_size().width);
             self.graph_features.head = app.head_id();
+            assert_eq!(self.commit_blocker(), Some("Enter a commit message"));
+            self.commit_checked(window, cx);
+            assert!(!self.engine.app.pending.busy && self.engine.app.pending.request.is_none());
             self.engine.app.pending.description.value =
                 "Detached commit stays above its parent".into();
+            self.action(Action::CheckAll(false), window, cx);
+            assert_eq!(self.commit_blocker(), Some("Select at least one file"));
+            self.commit_checked(window, cx);
+            assert!(!self.engine.app.pending.busy && self.engine.app.pending.request.is_none());
+            self.action(Action::CheckAll(true), window, cx);
+            self.engine.app.pending.branch.value = "invalid..branch".into();
+            assert_eq!(
+                self.commit_blocker(),
+                Some("Choose a valid new branch name")
+            );
+            self.commit_checked(window, cx);
+            assert!(!self.engine.app.pending.busy && self.engine.app.pending.request.is_none());
             self.engine.app.pending.branch.value.clear();
+            assert!(self.commit_blocker().is_none());
+            self.graph_features.paints.borrow_mut().clear();
+            self.graph_features.phase = 3;
+            return;
+        }
+        if self.graph_features.phase == 3 {
+            let enabled = self.graph_features.paints.borrow().get(&(0, 18)).copied();
+            let Some(enabled) = enabled else { return };
+            assert!(enabled.size.width > px(50.) && enabled.size.height > px(16.));
+            assert!(enabled.bottom() <= window.viewport_size().height);
             self.engine.mark("graph feature requested");
-            self.action(Action::Commit, window, cx);
+            self.commit_checked(window, cx);
             assert!(self.engine.app.pending.request.is_some() || self.engine.app.pending.busy);
             self.graph_features.phase = 1;
             return;

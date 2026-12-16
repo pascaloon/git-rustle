@@ -175,7 +175,22 @@ fn primary<'a, 'b>(messages: &'b [Option<Message<'a>>]) -> Option<&'b Message<'a
 }
 
 impl Desktop {
+    // A new confirmation replaces and cancels the old timer. Operational
+    // errors and progress keep priority over these brief acknowledgements.
+    pub(super) fn feedback(&mut self, text: &'static str, cx: &mut Context<Self>) {
+        let clear = cx.spawn(async move |view, cx| {
+            Timer::after(Duration::from_secs(2)).await;
+            let _ = view.update(cx, |v, cx| {
+                v.feedback = None;
+                cx.notify();
+            });
+        });
+        self.feedback = Some((text, clear));
+        cx.notify();
+    }
+
     pub(super) fn toggle_status_panel(&mut self, panel: Panel) -> bool {
+        self.operations.dismiss_history_review();
         self.status_panel = (self.status_panel != Some(panel)).then_some(panel);
         self.status_panel.is_some()
     }
@@ -189,6 +204,7 @@ impl Desktop {
         // Footer buttons handle their own click. Dismissing on their mouse-down
         // would reset the state before the click can toggle an open panel off.
         if event.position.y < window.viewport_size().height - px(HEIGHT) {
+            self.operations.dismiss_history_review();
             self.status_panel = None;
             cx.notify();
         }
@@ -239,13 +255,21 @@ impl Desktop {
 
     pub(super) fn status_bar(&self, cx: &Context<Self>) -> AnyElement {
         let messages = self.status_messages();
+        let history = &self.engine.operations;
         let primary = primary(&messages);
         let ready = if self.engine.landing() {
             "Ready"
         } else {
             "Repository ready"
         };
-        let (text, level) = primary.map_or((ready, Level::Info), |m| (m.text.as_ref(), m.level));
+        let (mut text, mut level) =
+            primary.map_or((ready, Level::Info), |m| (m.text.as_ref(), m.level));
+        if level <= Level::Done
+            && let Some((brief, _)) = &self.feedback
+        {
+            text = brief;
+            level = Level::Done;
+        }
         let working = messages.iter().flatten().any(|m| m.level == Level::Working);
         self.refresh_feedback_rendered(working);
         row()
@@ -277,7 +301,7 @@ impl Desktop {
                         s.child(div().size(px(6.)).rounded_full().bg(rgb(level.color())))
                     }),
             )
-            .when(primary.is_some(), |s| {
+            .when(primary.is_some() || self.feedback.is_some(), |s| {
                 s.child(
                     div()
                         .flex_shrink_0()
@@ -292,7 +316,18 @@ impl Desktop {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_ellipsis()
+                    .id("open-status-details")
+                    .cursor_pointer()
+                    .truncate()
+                    .tooltip(|w, cx| {
+                        gpui_component::tooltip::Tooltip::new("Show full status and copy messages")
+                            .build(w, cx)
+                    })
+                    .on_click(cx.listener(|v, _, window, cx| {
+                        v.select_focus.focus(window);
+                        v.toggle_status_panel(Panel::Details);
+                        cx.notify();
+                    }))
                     .text_color(rgb(if level == Level::Error {
                         palette().removed
                     } else {
@@ -316,6 +351,48 @@ impl Desktop {
                     })),
             )
             .child(div().w(px(1.)).h(px(12.)).bg(rgb(palette().line)))
+            .when(
+                !self.engine.landing() && self.status_panel.is_none() && !history.labels.is_empty(),
+                |s| {
+                    let enabled = self.history_enabled() && !self.operations.modal_open();
+                    let mut controls = row().gap_1();
+                    for (redo, index) in [
+                        (false, history.cursor.checked_sub(1)),
+                        (true, Some(history.cursor)),
+                    ] {
+                        let Some(label) = index.and_then(|i| history.labels.get(i)) else {
+                            continue;
+                        };
+                        let action = if redo { "Redo" } else { "Undo" };
+                        let label = label.clone();
+                        controls = controls.child(
+                            Button::new(if redo { "status-redo" } else { "status-undo" })
+                                .xsmall()
+                                .ghost()
+                                .disabled(!enabled)
+                                .icon(gpui_component::Icon::default().path(if redo {
+                                    "rustle/redo"
+                                } else {
+                                    "rustle/undo"
+                                }))
+                                .label(action)
+                                .tooltip(format!("{action} {label}"))
+                                .on_click(cx.listener(move |v, _, w, cx| {
+                                    let current = &v.engine.operations;
+                                    let i = if redo {
+                                        Some(current.cursor)
+                                    } else {
+                                        current.cursor.checked_sub(1)
+                                    };
+                                    if i.and_then(|i| current.labels.get(i)) == Some(&label) {
+                                        v.history_step(redo, w, cx);
+                                    }
+                                })),
+                        );
+                    }
+                    s.child(controls)
+                },
+            )
             .child(
                 Button::new("operation-history")
                     .xsmall()
@@ -380,17 +457,55 @@ impl Desktop {
                     .when(messages.iter().all(Option::is_none), |s| {
                         s.child(caption("Ready"))
                     })
-                    .children(messages.into_iter().flatten().map(|m| {
-                        column()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(rgb(m.level.color()))
-                                    .child(m.source),
-                            )
-                            .child(div().text_size(px(12.)).child(m.text.into_owned()))
-                    })),
+                    .children(
+                        messages
+                            .into_iter()
+                            .flatten()
+                            .enumerate()
+                            .map(|(index, m)| {
+                                let text = m.text.into_owned();
+                                column()
+                                    .gap_1()
+                                    .flex_shrink_0()
+                                    .p_3()
+                                    .rounded_lg()
+                                    .bg(rgb(palette().panel))
+                                    .child(
+                                        row()
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(m.level.color()))
+                                                    .child(m.source),
+                                            )
+                                            .child(caption(m.level.label()))
+                                            .child(div().flex_1())
+                                            .child(
+                                                Button::new(("status-copy", index))
+                                                    .xsmall()
+                                                    .ghost()
+                                                    .icon(
+                                                        gpui_component::Icon::default()
+                                                            .path("rustle/copy"),
+                                                    )
+                                                    .label("Copy")
+                                                    .tooltip("Copy full message")
+                                                    .on_click({
+                                                        let text = text.clone();
+                                                        move |_, _, cx| {
+                                                            cx.write_to_clipboard(
+                                                                ClipboardItem::new_string(
+                                                                    text.clone(),
+                                                                ),
+                                                            )
+                                                        }
+                                                    }),
+                                            ),
+                                    )
+                                    .child(div().text_size(px(13.)).child(text))
+                            }),
+                    ),
             )
             .with_priority(2)
             .into_any_element(),

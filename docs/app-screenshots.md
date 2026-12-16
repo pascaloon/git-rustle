@@ -58,9 +58,23 @@ At 900×600 the rail expands over the content on hover in the third view.
 Compare content position between the two repository views, and check Home,
 the active pin, header pin, checkout names, and footer.
 
+Use `workspace-resume` to see Home with an active, unpinned checkout. Check that
+the checkout name distinguishes the two clones, the branch and changed-file
+count are legible, and Resume and Open repository fit together.
+`workspace-manage` continues through Resume and Changes. It checks that the
+draft survives, the working tree is selected, and the repository can be pinned
+again. Workspace captures are stored in `<scenario>/0/screenshot.png`.
+
+Use `-Scenarios commands,switcher,pull-help` to check keyboard navigation,
+the repository picker and the choices offered before pulling with pending edits.
+The keyboard scenario opens Changes, reviews files, returns to the graph, then
+finds Branches through command search. Check the active row, shortcut labels,
+paths and keyboard hints at both window sizes.
+
 Use `-RichHistory -Scenarios graph,commit-details` for an isolated repository
 with parallel branches, merges, tags, multiple authors and pinned checkouts.
-This fixture also supports `branches` and `settings`. Relative timestamps use
+This fixture also supports `branches`, `settings`, `commands` and `switcher`.
+Relative timestamps use
 the capture date, so commit IDs vary between runs.
 
 Use `workspace-groups` to capture the sidebar after creating two groups,

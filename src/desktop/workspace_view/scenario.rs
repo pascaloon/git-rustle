@@ -4,6 +4,8 @@ use std::{cell::RefCell, rc::Rc};
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub(super) enum Part {
     Recents,
+    Resume,
+    Changes,
     Content,
     Sidebar,
     Home,
@@ -35,6 +37,7 @@ impl Desktop {
             self.scenario.as_deref(),
             Some(
                 "workspace-landing"
+                    | "workspace-resume"
                     | "workspace-switch"
                     | "workspace-switch-busy"
                     | "workspace-manage"
@@ -133,6 +136,8 @@ impl Desktop {
         }
         let pins: Vec<_> = self.workspaces.store.pins().cloned().collect();
         let recent_bounds = paints.get(&Part::Recents).map(|(bounds, _)| *bounds);
+        let resume_bounds = paints.get(&Part::Resume).map(|(bounds, _)| *bounds);
+        let changes = paints.get(&Part::Changes).copied();
         let settled = self.engine.has_presented()
             && !self.engine.app.history.is_empty()
             && !self.engine.app.is_walking()
@@ -222,7 +227,7 @@ impl Desktop {
                     self.show_welcome(cx);
                     return;
                 }
-                if mode == "workspace-manage" {
+                if matches!(mode, "workspace-manage" | "workspace-resume") {
                     self.description.update(cx, |input, cx| {
                         input.set_value("Draft for first checkout", window, cx)
                     });
@@ -356,7 +361,39 @@ impl Desktop {
                 self.workspaces.scenario.phase = 9;
                 self.show_welcome(cx);
             }
-            9 if home && recent_bounds.is_some() => {
+            9 if home && let (Some(resume), Some(recent)) = (resume_bounds, recent_bounds) => {
+                assert!(resume.left() >= content.left() && resume.right() <= content.right());
+                assert!(resume.size.width >= px(70.) && resume.size.height >= px(24.));
+                assert!(resume.top() >= content.top() && resume.bottom() <= recent.top());
+                assert!(!self.pinned(self.engine.repository_root().unwrap()));
+                if mode == "workspace-resume" {
+                    self.workspace_scenario_finished();
+                    return;
+                }
+                self.workspaces.scenario.phase = 28;
+                self.resume_repository(cx);
+            }
+            28 if !home && let Some((bounds, _)) = changes => {
+                assert!(bounds.left() >= rail.left() && bounds.right() <= rail.right());
+                assert!(bounds.top() >= rail.top() && bounds.bottom() <= rail.bottom());
+                assert_eq!(
+                    self.engine.app.pending.description.value,
+                    "Draft for first checkout"
+                );
+                assert!(!self.pinned(self.engine.repository_root().unwrap()));
+                self.workspaces.scenario.phase = 29;
+                self.show_changes(window, cx);
+            }
+            29 if !home && changes.is_some_and(|(_, selected)| selected) => {
+                assert!(matches!(self.current_tab(), Tab::Graph));
+                assert_eq!(
+                    self.engine.app.pending.description.value,
+                    "Draft for first checkout"
+                );
+                self.workspaces.scenario.phase = 30;
+                self.show_welcome(cx);
+            }
+            30 if home && resume_bounds.is_some() => {
                 let recent = self
                     .engine
                     .recents

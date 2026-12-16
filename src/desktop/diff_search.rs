@@ -339,27 +339,112 @@ impl Desktop {
             input.update(cx, |s, cx| s.set_value("", window, cx));
         }
     }
+    pub(super) fn review_file(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if self.diff_search_active() {
+            return;
+        }
+        let Mode::Diff(view) = &mut self.engine.app.mode else {
+            return;
+        };
+        let Some(file) = view.current else { return };
+        let tree = &view.changes.tree;
+        let Some(row) = tree
+            .visible
+            .iter()
+            .position(|r| tree.nodes[r.node].file == Some(file))
+            .or_else(|| reveal_current_file(view))
+        else {
+            return;
+        };
+        let tree = &view.changes.tree;
+        // Follow the order in the visible file list, skipping collapsed folders.
+        let Some(next) = tree.neighbour_file(row, forward).or_else(|| {
+            if forward {
+                tree.visible
+                    .iter()
+                    .position(|r| tree.nodes[r.node].file.is_some())
+            } else {
+                tree.visible
+                    .iter()
+                    .rposition(|r| tree.nodes[r.node].file.is_some())
+            }
+        }) else {
+            return;
+        };
+        if next != row {
+            view.cursor.select(tree, next);
+            view.show(tree.nodes[tree.visible[next].node].file);
+            self.reset_diff_file_scroll();
+            self.diff_files_scroll
+                .scroll_to_item(next, ScrollStrategy::Center);
+            self.changed(cx);
+        }
+    }
+
     pub(super) fn diff_search_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(input) = &self.diff_find.input else {
             return div().into_any_element();
         };
-        let status = if self.diff_find.busy {
+        let active = self.diff_search_active();
+        let search = &self.diff_find;
+        let count = search.hits.len();
+        let files = self
+            .engine
+            .app
+            .active_changes()
+            .map_or(0, |cs| cs.files.len());
+        let status = if search.busy && active {
             "Searching…".to_owned()
-        } else if self.diff_search_active() {
-            format!(
-                "{}{} matches",
-                self.diff_find.hits.len(),
-                if self.diff_find.limited { "+" } else { "" }
-            )
+        } else if active {
+            let suffix = if search.limited { "+" } else { "" };
+            if let Some(index) = search
+                .selected
+                .as_ref()
+                .and_then(|h| search.hits.iter().position(|hit| hit == h))
+            {
+                format!("{} / {count}{suffix}", index + 1)
+            } else if count == 1 {
+                "1 match".into()
+            } else {
+                format!("{count}{suffix} matches")
+            }
+        } else if files == 1 {
+            "1 file".into()
         } else {
-            "".into()
+            format!("{files} files")
         };
+        let disabled = if active {
+            count == 0 || search.busy
+        } else {
+            files < 2
+        };
+        let pending = self.engine.app.pending.selected;
         row().w_full().flex_shrink_0().p_2()
-            .child(div().flex_1().child(toolbar_filter(input, self.diff_search_active(), None, cx)))
-            .child(Button::new("diff-search-previous").xsmall().ghost().child(icon("back")).tooltip("Previous match").disabled(self.diff_find.hits.is_empty() || self.diff_find.busy).on_click(cx.listener(|v, _, _, cx| v.navigate_diff_search(false, cx))))
-            .child(Button::new("diff-search-next").xsmall().ghost().child(icon("next")).tooltip("Next match").disabled(self.diff_find.hits.is_empty() || self.diff_find.busy).on_click(cx.listener(|v, _, _, cx| v.navigate_diff_search(true, cx))))
-            .child(caption(status).id("diff-search-count").tooltip(|w,cx| gpui_component::tooltip::Tooltip::new("Navigation lists up to 1,000 matches. The file list includes every matching filename or indexed file, including files beyond that navigation limit.").build(w,cx)))
-            .when(self.diff_find.skipped > 0, |s| s.child(caption(format!("{} files: names only", self.diff_find.skipped)).id("diff-search-skipped")
+            .child(Button::new("leave-diff").small().ghost().icon(gpui_component::Icon::default().path("rustle/back"))
+                .label(if pending {"Changes"} else {"Graph"})
+                .tooltip("Return to the graph and keep this diff open  ·  Esc")
+                .on_click(cx.listener(|v,_,window,cx|{
+                    v.select_focus.focus(window);
+                    v.action(Action::Tab(Tab::Graph),window,cx)
+                })))
+            .child(div().flex_1().min_w_0().child(toolbar_filter(input,active,None,cx)))
+            .child(caption(status).whitespace_nowrap().id("diff-search-count").tooltip(move |w,cx|
+                gpui_component::tooltip::Tooltip::new(if active {"Navigate up to 1,000 matches. The list includes all matching files."} else {"Step through the visible files in review order."}).build(w,cx)))
+            .children([false,true].map(|forward|{
+                let tip=match (active,forward){
+                    (true,false)=>"Previous match  ·  Shift+F3",
+                    (true,true)=>"Next match  ·  F3",
+                    (false,false)=>"Previous file  ·  Shift+F7",
+                    (false,true)=>"Next file  ·  F7",
+                };
+                Button::new(if forward {"diff-search-next"} else {"diff-search-previous"})
+                    .small().ghost().child(icon(if forward {"arrow-down"} else {"arrow-up"}))
+                    .tooltip(tip).disabled(disabled)
+                    .on_click(cx.listener(move |v,_,_,cx|{
+                        if active {v.navigate_diff_search(forward,cx)} else {v.review_file(forward,cx)}
+                    }))
+            }))
+            .when(active && search.skipped > 0, |s| s.child(caption(format!("{} names only", search.skipped)).id("diff-search-skipped")
                 .tooltip(|w,cx| gpui_component::tooltip::Tooltip::new("Binary, unavailable or oversized contents are omitted. The content index is limited to 64 MiB.").build(w,cx))))
             .into_any_element()
     }
@@ -490,7 +575,7 @@ impl Desktop {
         self.diff_find.selection_visible = false;
         self.changed(cx);
     }
-    fn navigate_diff_search(&mut self, forward: bool, cx: &mut Context<Self>) {
+    pub(super) fn navigate_diff_search(&mut self, forward: bool, cx: &mut Context<Self>) {
         let count = self.diff_find.hits.len();
         if count == 0 || self.diff_find.busy {
             return;

@@ -263,6 +263,7 @@ impl Desktop {
                                 ),
                             )
                             .on_click(cx.listener(move |v, e: &ClickEvent, window, cx| {
+                                v.select_focus.focus(window);
                                 v.action(Action::Branch(i), window, cx);
                                 if e.click_count() == 2 {
                                     v.action(Action::JumpBranch, window, cx);
@@ -410,7 +411,15 @@ impl Desktop {
                                     .text_color(rgb(palette().muted)),
                             )
                             .child("No matching branches")
-                            .child(caption("Try a different branch name or author.")),
+                            .child(caption("Try a different branch name or author."))
+                            .child(
+                                Button::new("clear-branch-search")
+                                    .small()
+                                    .label("Clear filter")
+                                    .on_click(cx.listener(|v, _, window, cx| {
+                                        v.clear_active_filter(window, cx);
+                                    })),
+                            ),
                     )
                 },
             )
@@ -429,7 +438,329 @@ impl Desktop {
                         cx,
                     )),
             )
+            .when_some(browser.chosen(), |s, entry| {
+                s.child(self.branch_actions(entry, cx))
+            })
             .into_any_element()
+    }
+
+    pub(super) fn list_workflow_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.alt
+            || modifiers.platform
+            || modifiers.shift
+            || (modifiers.control && key != "enter")
+        {
+            return false;
+        }
+        let list_focused = self.select_focus.is_focused(window);
+        let tab = self.current_tab();
+        if tab == Tab::Stashes {
+            return list_focused && !modifiers.control && self.stash_list_key(event, window, cx);
+        }
+        let browser = &self.engine.app.branches;
+        if tab != Tab::Branches
+            || (!list_focused
+                && !self
+                    .branch_filter
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window))
+        {
+            return false;
+        }
+        let Some(entry) = browser.chosen() else {
+            return false;
+        };
+        if key == "enter" {
+            if !event.is_held {
+                if modifiers.control {
+                    self.review_branch_checkout(&entry.target.clone(), window, cx);
+                } else {
+                    self.select_focus.focus(window);
+                    self.action(Action::JumpBranch, window, cx);
+                }
+            }
+            return true;
+        }
+        let current = browser.selected;
+        let page = browser.rows.saturating_sub(1).max(1);
+        let next = match key {
+            "up" => current.saturating_sub(1),
+            "down" => current + 1,
+            "pageup" => current.saturating_sub(page),
+            "pagedown" => current + page,
+            "home" if list_focused => 0,
+            "end" if list_focused => browser.visible.len() - 1,
+            _ => return false,
+        }
+        .min(browser.visible.len() - 1);
+        // Folder rows occupy display slots without becoming selectable targets.
+        let display = if browser.hierarchy {
+            browser.tree_rows.iter().enumerate().skip(next).find_map(|(index,row)| {
+                matches!(row,crate::branches::TreeRow::Branch { visible, .. } if *visible == next).then_some(index)
+            }).unwrap_or(next)
+        } else {
+            next
+        };
+        self.engine.app.branches.select(next);
+        self.branches_scroll.scroll_to_item(
+            display,
+            if next < current {
+                ScrollStrategy::Top
+            } else {
+                ScrollStrategy::Bottom
+            },
+        );
+        cx.notify();
+        true
+    }
+
+    fn review_branch_checkout(
+        &mut self,
+        target: &crate::branches::Target,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.can_change_branch()
+            && self
+                .engine
+                .app
+                .branches
+                .chosen()
+                .is_some_and(|e| e.target == *target && !e.current)
+        {
+            self.select_focus.focus(window);
+            self.engine
+                .app
+                .confirm_checkout(vec![crate::checkout::Request::Branch(target.clone())]);
+            cx.notify();
+        }
+    }
+
+    fn can_change_branch(&self) -> bool {
+        !self.engine.repository_edit_busy
+            && !self.engine.operation_busy
+            && !self.engine.app.pending.busy
+            && !self.engine.app.branches.busy
+            && !self.engine.app.settings.saving
+            && !self.external_merge_busy()
+            && self.engine.operations.conflict.is_none()
+            && !self.engine.operations.interactive_rebase
+    }
+
+    fn branch_actions(&self, entry: &crate::branches::Entry, cx: &Context<Self>) -> Div {
+        let app = &self.engine.app;
+        let target = entry.target.clone();
+        let label = target.label();
+        let copy = label.clone();
+        let compare = label.clone();
+        let id = gix::ObjectId::from_hex(target.sha.as_bytes()).ok();
+        let available = id.is_some_and(|id| {
+            !app.ghosts.contains_key(&id)
+                && (target.remote.is_none()
+                    || app.branches.remote_fetched(&target)
+                    || app.history.index_of(&id).is_some())
+        });
+        let can_switch = !entry.current && self.can_change_branch();
+        let weak = cx.entity().downgrade();
+        let checkout = target.clone();
+        let source = entry.paired_remotes.first().unwrap_or(&target).name.clone();
+        row()
+            .flex_shrink_0()
+            .px_3()
+            .h(px(48.))
+            .gap_2()
+            .border_t_1()
+            .border_color(rgb(palette().inspector_line))
+            .bg(rgb(palette().panel))
+            .child(
+                icon(if target.remote.is_some() {
+                    "cloud"
+                } else {
+                    "branch"
+                })
+                .text_color(rgb(if target.remote.is_some() {
+                    palette().remote_text
+                } else {
+                    palette().accent
+                })),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(label.clone()),
+            )
+            .child(
+                Button::new("copy-branch-name")
+                    .small()
+                    .ghost()
+                    .icon(gpui_component::Icon::default().path("rustle/copy"))
+                    .tooltip(format!("Copy {label}"))
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                        v.feedback("Branch name copied", cx);
+                    })),
+            )
+            .child(toolbar_separator())
+            .child(
+                Button::new("locate-branch")
+                    .small()
+                    .ghost()
+                    .icon(gpui_component::Icon::default().path("rustle/graph"))
+                    .label("Show in graph")
+                    .tooltip("Show the branch tip without switching branches (Enter)")
+                    .on_click(cx.listener(|v, _, w, cx| v.action(Action::JumpBranch, w, cx))),
+            )
+            .child(
+                Button::new("compare-branch")
+                    .small()
+                    .ghost()
+                    .icon(gpui_component::Icon::default().path("rustle/diff"))
+                    .label("Compare…")
+                    .disabled(self.base_diff.busy || !available)
+                    .tooltip(if available {
+                        "Choose a base to compare changes"
+                    } else {
+                        "Fetch this branch before comparing"
+                    })
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        if let Some(id) = id {
+                            v.start_base_diff_branch(id, compare.clone(), true, cx);
+                        }
+                    })),
+            )
+            .child(
+                Button::new("manage-branch")
+                    .small()
+                    .ghost()
+                    .label("Actions")
+                    .icon(gpui_component::Icon::default().path("rustle/down"))
+                    .dropdown_menu(move |mut menu, _, cx| {
+                        let Ok((idle, attached, head)) = weak.read_with(cx, |v, _| {
+                            (
+                                v.can_change_branch(),
+                                v.engine
+                                    .app
+                                    .refs
+                                    .as_ref()
+                                    .is_some_and(|r| r.head_branch.is_some()),
+                                v.engine.app.head_id(),
+                            )
+                        }) else {
+                            return menu;
+                        };
+                        let item = |label: &'static str,
+                                    icon: &'static str,
+                                    action: Action,
+                                    enabled: bool| {
+                            let weak = weak.clone();
+                            let frozen = target.clone();
+                            PopupMenuItem::new(label)
+                                .icon(gpui_component::Icon::default().path(icon))
+                                .disabled(!enabled)
+                                .on_click(move |_, window, cx| {
+                                    let _ = weak.update(cx, |v, cx| {
+                                        // Activity loads can reorder the browser while a menu is open.
+                                        if v.engine
+                                            .app
+                                            .branches
+                                            .chosen()
+                                            .is_some_and(|e| e.target == frozen)
+                                            && (!matches!(action, Action::Operation(_))
+                                                || v.can_change_branch())
+                                        {
+                                            v.action(action.clone(), window, cx);
+                                        }
+                                    });
+                                })
+                        };
+                        let open = |dialog, value: &String| {
+                            Action::Operation(Box::new(operations::Action::Open(
+                                dialog,
+                                value.clone(),
+                                label.clone(),
+                            )))
+                        };
+                        menu = menu
+                            .item(item(
+                                "Create PR / MR…",
+                                "rustle/branch-add",
+                                Action::NewRequest(source.clone()),
+                                true,
+                            ))
+                            .item(item(
+                                "New branch from here…",
+                                "rustle/branch",
+                                open(operations::Dialog::Create, &target.sha),
+                                idle && available,
+                            ));
+                        if attached && id != head {
+                            menu = menu
+                                .separator()
+                                .item(item(
+                                    "Merge into current branch…",
+                                    "rustle/graph",
+                                    open(operations::Dialog::Merge, &target.sha),
+                                    idle && available,
+                                ))
+                                .item(item(
+                                    "Rebase current branch onto this…",
+                                    "rustle/history",
+                                    open(operations::Dialog::Rebase, &target.sha),
+                                    idle && available,
+                                ));
+                        }
+                        if target.remote.is_none() {
+                            menu = menu
+                                .separator()
+                                .item(item(
+                                    "Rename branch…",
+                                    "rustle/branch",
+                                    open(operations::Dialog::Rename, &target.name),
+                                    idle,
+                                ))
+                                .item(item(
+                                    "Delete branch…",
+                                    "rustle/trash",
+                                    open(operations::Dialog::Delete, &target.name),
+                                    idle && can_switch,
+                                ));
+                        }
+                        menu
+                    }),
+            )
+            .when(entry.current, |s| {
+                s.child(
+                    row()
+                        .gap_1()
+                        .px_2()
+                        .flex_shrink_0()
+                        .child(icon("check").text_color(rgb(palette().added)))
+                        .child(caption("Checked out").text_color(rgb(palette().added))),
+                )
+            })
+            .when(!entry.current, |s| {
+                s.child(
+                    Button::new("checkout-branch")
+                        .small()
+                        .primary()
+                        .label("Check out…")
+                        .disabled(!can_switch)
+                        .tooltip("Review checkout options for this branch (Ctrl+Enter)")
+                        .on_click(cx.listener(move |v, _, w, cx| {
+                            v.review_branch_checkout(&checkout, w, cx);
+                        })),
+                )
+            })
     }
 }
 

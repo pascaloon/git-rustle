@@ -221,9 +221,12 @@ impl Desktop {
                             .child(format!("{} commits selected", self.multi_details.ids.len())),
                     )
                     .when(self.multi_details.ids.len() == 2, |s| {
-                        s.child(self.button("compare-pair", "Compare", Action::Diff, cx))
+                        s.child(self.button("compare-pair", "Compare pair", Action::Diff, cx))
                     }),
             )
+            .when(self.multi_details.ids.len() > 2, |s| {
+                s.child(caption("Ctrl-click to leave two commits selected for comparison.").px_2())
+            })
             .children(
                 self.multi_details
                     .headers
@@ -288,6 +291,12 @@ impl Desktop {
                                             .cursor_pointer()
                                             .hover(|s| s.bg(rgb(palette().control)))
                                             .child(icon("copy"))
+                                            .tooltip(|w, cx| {
+                                                gpui_component::tooltip::Tooltip::new(
+                                                    "Copy full commit hash",
+                                                )
+                                                .build(w, cx)
+                                            })
                                             .on_click(cx.listener(move |_, _, _, cx| {
                                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                                     id.to_string(),

@@ -36,6 +36,7 @@ pub struct ChangeSet {
     pub stats: Vec<Option<Stat>>,
     pub stats_pending: usize,
     pub checked: Option<Vec<bool>>,
+    checked_files: usize,
     check_totals: Vec<(usize, usize)>,
     /// Per-node totals (folders sum their descendants) and whether any
     /// descendant has counts yet.
@@ -64,6 +65,7 @@ impl ChangeSet {
             stats: Vec::new(),
             stats_pending: 0,
             checked: None,
+            checked_files: 0,
             check_totals: Vec::new(),
             totals: Vec::new(),
         }
@@ -116,10 +118,12 @@ impl ChangeSet {
     }
 
     pub fn recompute_checks(&mut self) {
+        self.checked_files = 0;
         self.check_totals = vec![(0, 0); self.tree.nodes.len()];
         let Some(values) = &self.checked else { return };
         for (i, node) in self.tree.nodes.iter().enumerate() {
             if let Some(file) = node.file {
+                self.checked_files += usize::from(values[file]);
                 let mut parent = Some(i);
                 while let Some(index) = parent {
                     self.check_totals[index].0 += usize::from(values[file]);
@@ -151,9 +155,7 @@ impl ChangeSet {
     }
 
     pub fn checked_count(&self) -> usize {
-        self.checked
-            .as_ref()
-            .map_or(0, |v| v.iter().filter(|&&yes| yes).count())
+        self.checked_files
     }
 
     /// Stats are only needed when there are files without them.

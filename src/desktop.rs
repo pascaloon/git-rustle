@@ -23,6 +23,8 @@ mod appearance;
 mod base_diff;
 mod branch_views;
 mod cleanup;
+mod commands;
+mod commit;
 mod commit_row;
 mod conflicts;
 mod conflicts_bench;
@@ -53,6 +55,7 @@ mod status;
 mod todo_bench;
 mod toolbar_bench;
 mod update;
+mod workflow;
 mod workspace_view;
 
 pub fn run(mut engine: Engine) {
@@ -214,6 +217,7 @@ enum Action {
 }
 
 struct Desktop {
+    commands: Option<commands::Palette>,
     appearance: appearance::State,
     ai: ai::State,
     updates: update::Updates,
@@ -277,6 +281,7 @@ struct Desktop {
     diff_horizontal: crate::desktop_scroll::DiffScroll,
     hovered_scroll: [bool; 8],
     notice: String,
+    feedback: Option<(&'static str, Task<()>)>,
     status_panel: Option<status::Panel>,
     close_requested: bool,
     settings_identity: Option<(u32, usize, usize)>,
@@ -294,6 +299,7 @@ struct Desktop {
     viewport_rows: [usize; 4],
     scenario: Option<String>,
     scenario_started: bool,
+    command_phase: u8,
     scenario_presented: bool,
     scroll_step: usize,
     frame_samples: Vec<f64>,
@@ -1043,7 +1049,7 @@ impl Desktop {
         let description = cx.new(|cx| {
             InputState::new(window, cx)
                 .multi_line(true)
-                .placeholder("Commit description")
+                .placeholder("Summarize your changes")
         });
         let detail_text = cx.new(TextBlock::new);
         let diff_path = cx.new(TextBlock::new);
@@ -1086,13 +1092,18 @@ impl Desktop {
             }),
             cx.subscribe(&description, |v, state, event, cx| {
                 if matches!(event, InputEvent::Change) {
+                    let was_blank = v.draft_text.trim().is_empty();
                     v.engine.app.pending.description.value = state.read(cx).value().to_string();
                     v.draft_text = v.engine.app.pending.description.value.clone();
+                    if was_blank != v.draft_text.trim().is_empty() {
+                        cx.notify();
+                    }
                 }
             }),
             cx.subscribe(&new_branch, |v, state, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     v.engine.app.pending.branch.value = state.read(cx).value().to_string();
+                    cx.notify();
                 }
             }),
         ];
@@ -1143,6 +1154,10 @@ impl Desktop {
                         {
                             v.scenario_started = true;
                             match v.scenario.as_deref() {
+                                Some("commands" | "switcher" | "pull-help") => {
+                                    v.command_phase = 1;
+                                    cx.notify();
+                                }
                                 Some("landing-open") if v.engine.landing() => {
                                     if let Some(path) = std::env::var_os("GIT_RUSTLE_LANDING_REPO") {
                                         v.open_repository(path.into(), workspace_view::Open::Folder, window, cx);
@@ -1433,6 +1448,7 @@ impl Desktop {
         let select_focus = cx.focus_handle();
         select_focus.focus(window);
         Self {
+            commands: None,
             appearance: Default::default(),
             ai,
             updates: Default::default(),
@@ -1496,6 +1512,7 @@ impl Desktop {
             diff_scroll,
             hovered_scroll: [false; 8],
             notice: String::new(),
+            feedback: None,
             status_panel: None,
             close_requested: false,
             settings_identity: None,
@@ -1513,6 +1530,7 @@ impl Desktop {
             viewport_rows: [0; 4],
             scenario: std::env::var("GIT_RUSTLE_SCENARIO").ok(),
             scenario_started: false,
+            command_phase: 0,
             scenario_presented: false,
             scroll_step: 0,
             frame_samples: Vec::new(),
@@ -2048,7 +2066,9 @@ impl Desktop {
             Action::CopySha1 => {
                 if let Some(id) = app.details_id() {
                     cx.write_to_clipboard(ClipboardItem::new_string(id.to_string()));
+                    self.feedback("Commit SHA copied", cx);
                 }
+                return;
             }
             Action::CheckAll(value) => {
                 if !app.pending.busy
@@ -2439,7 +2459,7 @@ impl Desktop {
                         "refresh" => {
                             "Refresh Graph (F5). Ctrl+click or Ctrl+F5: Force Refresh all views"
                         }
-                        "pull" => "Pull current upstream",
+                        "pull" => "Fetch and merge the current upstream branch",
                         "push" => "Review push for the current branch",
                         "wrap" => "Toggle word wrap",
                         "folder" => "Open in Explorer",
@@ -2449,7 +2469,7 @@ impl Desktop {
                         "diff" => "Diff selected commits (one or two)",
                         "head" => "Go to pending changes, or HEAD when clean",
                         "checkout" => "Checkout",
-                        "copy" => "Copy SHA1",
+                        "copy" => "Copy commit SHA",
                         "branch" => "Branches",
                         "branch-add" => "Create and check out a new branch",
                         "check-all" => "Select all files for commit",
@@ -2982,7 +3002,11 @@ impl Desktop {
             Mode::Graph => self.engine.app.details_changes.as_ref(),
         };
         let count = cs.map_or(0, |c| c.tree.visible.len());
+        let pending = cs.is_some_and(|cs| cs.checked.is_some());
         let narrow = matches!(self.engine.app.mode, Mode::Diff(_)) && self.diff_sidebar < 300.;
+        let folders = cs.is_some_and(|cs| cs.tree.roots.len() != cs.tree.nodes.len());
+        let checked = cs.map_or(0, |cs| cs.checked_count());
+        let total = cs.map_or(0, |cs| cs.files.len());
         let error = cs.and_then(|c| c.error.clone());
         let loading = cs.is_none_or(|c| !c.loaded);
         let list = uniform_list(
@@ -3026,6 +3050,10 @@ impl Desktop {
                             _ => StyledText::new(item.name.clone()),
                         };
                         r.child(icon(glyph).text_color(rgb(tone)))
+                        .when_some(item.file, |s, file| {
+                            let path = cs.files[file].path.clone();
+                            s.tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(format!("View diff · {path}")).build(w, cx))
+                        })
                         .child(div().flex_1().min_w_0().truncate().child(name))
                         .when(!item.is_folder() || !item.expanded, |s| {
                             s.when_some(cs.node_total(node), |s, (a, r)| s.child(diff_stats(a, r)))
@@ -3064,21 +3092,34 @@ impl Desktop {
                         row()
                             .flex_1()
                             .overflow_hidden()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child("Files"))
-                            .when_some(cs.filter(|cs| cs.loaded), |r, cs| {
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(if pending && !narrow { "Selected" } else { "Files" }))
+                            .when_some(cs.filter(|cs| cs.loaded), |r, _| {
                                 r.child(
-                                    caption(cs.files.len().to_string())
+                                    caption(if pending { format!("{checked}/{total}") } else { total.to_string() })
                                         .px(px(6.))
                                         .rounded_full()
                                         .bg(rgb(palette().control)),
                                 )
                             }),
                     )
-                    .when(!narrow, |s| s.children(self.discard_selected_button(cx)))
-                    .child(self.button("expand", "", Action::Expand(true), cx))
-                    .child(self.button("collapse", "", Action::Expand(false), cx)),
+                    .when(pending, |s| {
+                        let busy = self.engine.app.pending.busy;
+                        s.child(Button::new("check-all").small().ghost()
+                            .label(if narrow { "All" } else { "Select all" })
+                            .disabled(busy || checked == total)
+                            .tooltip("Include all files in the commit")
+                            .on_click(cx.listener(|v,_,window,cx| v.action(Action::CheckAll(true),window,cx))))
+                        .child(Button::new("uncheck-all").small().ghost()
+                            .label("Clear")
+                            .disabled(busy || checked == 0)
+                            .tooltip("Uncheck all files without changing them")
+                            .on_click(cx.listener(|v,_,window,cx| v.action(Action::CheckAll(false),window,cx))))
+                    })
+                    .when(folders && (!narrow || !pending), |s| {
+                        s.child(self.button("expand", "", Action::Expand(true), cx))
+                            .child(self.button("collapse", "", Action::Expand(false), cx))
+                    }),
             )
-            .when(narrow, |s| s.children(self.discard_selected_button(cx)))
             .when(loading, |s| {
                 s.child(caption("Loading files…").px_4().pt_3())
             })
@@ -3102,6 +3143,44 @@ impl Desktop {
                 .mx_1()
                 .mt_1(),
             )
+            .when(pending, |s| {
+                s.child(
+                    row().h(px(38.)).px_2().gap_1().flex_shrink_0()
+                        .border_t_1().border_color(rgb(palette().inspector_line))
+                            .when(narrow && folders && self.discard_batch.is_none(), |s| {
+                            s.child(self.button("expand", "", Action::Expand(true), cx))
+                                .child(self.button("collapse", "", Action::Expand(false), cx))
+                        })
+                        .when(!narrow && self.discard_batch.is_none(), |s| {
+                            s.child(
+                                caption("Includes unstaged edits")
+                                    .id("whole-file-hint")
+                                    .pl_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new(
+                                        "Each checked file is committed in full. Unchecked files keep their staged and unstaged changes."
+                                    ).build(w, cx)),
+                            )
+                        })
+                        // Keep the confirmation out of the first button's hit
+                        // area so a stray double-click cannot discard files.
+                        .when(self.discard_batch.is_some(), |s| {
+                            s.children(self.discard_selected_button(cx))
+                             .child(div().flex_1())
+                             .child(
+                                Button::new("cancel-discard").small().ghost().label("Cancel")
+                                    .on_click(cx.listener(|v,_,_,cx| {
+                                        v.discard_batch = None;
+                                        cx.notify();
+                                    })),
+                            )
+                        })
+                        .when(self.discard_batch.is_none(), |s| {
+                            s.child(div().flex_1()).children(self.discard_selected_button(cx))
+                        }),
+                )
+            })
             .into_any_element()
     }
     fn file_checkbox(
@@ -3192,67 +3271,16 @@ impl Desktop {
             .relative()
             .children(workflow.then(|| self.conflicts_probe(7)).flatten());
         if !workflow && app.pending.selected {
-            panel = panel.child(
-                column()
-                    .px_4()
-                    .pt_2()
-                    .pb_3()
-                    .gap(px(10.))
-                    .flex_shrink_0()
-                    .child(
-                        row()
-                            .child(
-                                icon("commit")
-                                    .size(px(20.))
-                                    .text_color(rgb(palette().accent)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(16.))
-                                    .child("Commit changes"),
-                            )
-                            .child(self.button("inspect-pending", "", Action::Diff, cx))
-                            .child(self.ai_button(
-                                "ai-commit",
-                                "Auto-fill",
-                                crate::ai::Task::Commit,
-                                cx,
-                            )),
-                    )
-                    .child(
-                        themed_input(&self.description)
-                            .disabled(app.pending.busy)
-                            .h(px(if compact { 100. } else { 132. })),
-                    )
-                    .child(
-                        themed_input(&self.new_branch)
-                            .prefix(icon("branch-add").text_color(rgb(palette().muted)))
-                            .disabled(app.pending.busy),
-                    )
-                    .child(
-                        row()
-                            .gap_1()
-                            .child(self.button("check-all", "", Action::CheckAll(true), cx))
-                            .child(self.button("uncheck-all", "", Action::CheckAll(false), cx))
-                            .child(div().flex_1())
-                            .child(self.button("commit", "Commit", Action::Commit, cx)),
-                    )
-                    .when(!app.pending.status.is_empty(), |s| {
-                        s.child(
-                            caption(app.pending.status.clone())
-                                .when(app.pending.error, |s| s.text_color(rgb(palette().removed))),
-                        )
-                    }),
-            );
+            panel = panel.child(self.commit_form(compact, cx));
         } else if !workflow && self.selected_commits.count(app.selected_id()) > 1 {
             panel = panel.child(self.multi_details_panel(cx));
         } else {
             panel = panel.child(
                 column()
                     .h(relative(0.47))
-                    .min_h(px(214.))
+                    // Leave room for one-line subjects, the signature and
+                    // timestamp above the comparison actions at 900 × 600.
+                    .min_h(px(if workflow { 214. } else { 248. }))
                     .flex_shrink_0()
                     .mx_3()
                     .my_3()
@@ -3302,10 +3330,12 @@ impl Desktop {
                                         .text_color(rgb(palette().accent))
                                         .child(id.to_hex_with_len(8).to_string()),
                                 )
-                                .child(self.button("copy-sha1", "", Action::CopySha1, cx))
-                                .when(!workflow, |s| {
-                                    s.child(self.button("inspect-diff", "", Action::Diff, cx))
-                                })
+                                .child(self.button(
+                                    "copy-sha1",
+                                    "",
+                                    Action::CopySha1,
+                                    cx,
+                                ))
                             }),
                     )
                     .child(
@@ -3324,7 +3354,32 @@ impl Desktop {
                             .when(self.detail_id.is_some(), |s| {
                                 s.child(self.detail_text.clone())
                             }),
-                    ),
+                    )
+                    .when(!workflow && self.detail_id.is_some(), |s| {
+                        s.child(
+                            row()
+                                .h(px(40.))
+                                .px_2()
+                                .flex_shrink_0()
+                                .border_t_1()
+                                .border_color(rgb(palette().inspector_line))
+                                .child(self.button("inspect-diff", "View diff", Action::Diff, cx))
+                                .child(div().flex_1())
+                                .child(
+                                    Button::new("compare-base")
+                                        .small()
+                                        .ghost()
+                                        .label("Compare with base…")
+                                        .disabled(self.base_diff.busy)
+                                        .tooltip(
+                                            "Choose a branch and compare from the common ancestor",
+                                        )
+                                        .on_click(cx.listener(|v, _, w, cx| {
+                                            v.action(Action::DiffBaseChoose, w, cx)
+                                        })),
+                                ),
+                        )
+                    }),
             );
         }
         if !workflow && !app.pending.selected && self.selected_commits.count(app.selected_id()) > 2
@@ -3649,6 +3704,12 @@ impl Desktop {
             )
     }
     fn scenario_ready(&self) -> bool {
+        if matches!(
+            self.scenario.as_deref(),
+            Some("commands" | "switcher" | "pull-help")
+        ) {
+            return self.command_phase == 100;
+        }
         if self.scenario.as_deref() == Some("theme-toggle") {
             return self.appearance_scenario_ready();
         }
@@ -3893,7 +3954,9 @@ impl Render for Desktop {
                 .relative()
                 .size_full()
                 .capture_key_down(cx.listener(|v, e, window, cx| {
-                    v.workspace_group_key(e, window, cx);
+                    if !v.workspace_group_key(e, window, cx) {
+                        v.workflow_key(e, window, cx);
+                    }
                 }))
                 .font_family("Segoe UI")
                 .text_size(px(14.))
@@ -3906,6 +3969,7 @@ impl Render for Desktop {
                 .children(self.operations_overlay(cx))
                 .children(self.update_dialog(cx))
                 .children(self.workspace_group_dialog(cx))
+                .children(self.command_overlay(window, cx))
                 .into_any_element();
         }
         self.sync_inputs(window, cx);
@@ -3953,6 +4017,7 @@ impl Render for Desktop {
                 .into_any_element()
         };
         self.toolbar_scenario_schedule(window, cx);
+        self.command_scenario(window, cx);
         self.filter_scenario_schedule(window, cx);
         self.general_scenario_schedule(window, cx);
         self.appearance_scenario_schedule(window, cx);
@@ -4154,7 +4219,7 @@ impl Render for Desktop {
             .relative()
             .size_full()
             .capture_key_down(cx.listener(|v, e: &KeyDownEvent, window, cx| {
-                if v.workspace_group_key(e, window, cx) {
+                if v.workspace_group_key(e, window, cx) || v.workflow_key(e, window, cx) {
                     return;
                 }
                 if v.ai.show_result {
@@ -4200,6 +4265,7 @@ impl Render for Desktop {
                     && v.status_panel.is_none()
                     && v.context_menu.is_none()
                 {
+                    v.select_focus.focus(window);
                     v.action(Action::Tab(Tab::Graph), window, cx);
                     cx.stop_propagation();
                     window.prevent_default();
@@ -4232,6 +4298,7 @@ impl Render for Desktop {
                     return;
                 }
                 if e.keystroke.key == "escape" && v.status_panel.take().is_some() {
+                    v.operations.dismiss_history_review();
                     cx.notify();
                     cx.stop_propagation();
                     return;
@@ -4330,6 +4397,7 @@ impl Render for Desktop {
             .children(self.ref_storage_confirmation(cx))
             .children(self.ai_overlay(cx))
             .children(self.workspace_group_dialog(cx))
+            .children(self.command_overlay(window, cx))
             .into_any_element()
     }
 }
