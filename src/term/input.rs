@@ -1,8 +1,11 @@
 //! Native console input: a reader thread turning `INPUT_RECORD`s into [`Event`]s.
 
+#[cfg(windows)]
 use std::thread;
 
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::HANDLE;
+#[cfg(windows)]
 use windows_sys::Win32::System::Console::{
     DOUBLE_CLICK, FROM_LEFT_1ST_BUTTON_PRESSED, FROM_LEFT_2ND_BUTTON_PRESSED, INPUT_RECORD,
     KEY_EVENT, LEFT_ALT_PRESSED, LEFT_CTRL_PRESSED, MOUSE_EVENT, MOUSE_HWHEELED, MOUSE_MOVED,
@@ -92,6 +95,7 @@ const VK_F1: u16 = 0x70;
 const VK_F24: u16 = 0x87;
 
 /// Spawn the input reader thread. `sink` returns `false` to stop the thread.
+#[cfg(windows)]
 pub fn spawn_reader<F>(stdin: HANDLE, sink: F)
 where
     F: FnMut(Event) -> bool + Send + 'static,
@@ -103,6 +107,7 @@ where
         .expect("spawn input thread");
 }
 
+#[cfg(windows)]
 fn reader_loop<F>(stdin: HANDLE, mut sink: F)
 where
     F: FnMut(Event) -> bool,
@@ -131,6 +136,7 @@ where
     }
 }
 
+#[cfg(windows)]
 fn translate(
     rec: &INPUT_RECORD,
     buttons: &mut u32,
@@ -273,12 +279,14 @@ fn translate(
     out
 }
 
+#[cfg(windows)]
 const BUTTON_BITS: [(u32, Button); 3] = [
     (FROM_LEFT_1ST_BUTTON_PRESSED, Button::Left),
     (RIGHTMOST_BUTTON_PRESSED, Button::Right),
     (FROM_LEFT_2ND_BUTTON_PRESSED, Button::Middle),
 ];
 
+#[cfg(windows)]
 fn primary_button(state: u32) -> Option<Button> {
     BUTTON_BITS
         .iter()
@@ -286,7 +294,7 @@ fn primary_button(state: u32) -> Option<Button> {
         .map(|(_, b)| *b)
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use windows_sys::Win32::System::Console::{

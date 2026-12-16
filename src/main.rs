@@ -1,12 +1,11 @@
-//! Git Rustle: a Windows-native GPU-accelerated Git client.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-#[cfg(not(windows))]
-compile_error!("Git Rustle desktop currently supports Windows only.");
+//! Git Rustle: a native GPU-accelerated Git client.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod ai;
 mod app;
 mod branches;
 mod cache;
 mod checkout;
+#[cfg_attr(unix, path = "credentials_unix.rs")]
 mod credentials;
 mod diff;
 mod diffview;

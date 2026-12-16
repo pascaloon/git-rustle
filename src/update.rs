@@ -94,6 +94,13 @@ fn directory() -> Result<PathBuf, String> {
 /// Every launch and scheduled check refreshes GitHub on the background executor.
 /// The UI owns the six-hour timer; saved state must not suppress a startup check.
 pub fn check() -> Result<Checked, String> {
+    // Until native Unix assets ship, never offer the Windows executable.
+    if !cfg!(windows) {
+        return Ok(Checked {
+            available: None,
+            next_check_in: CHECK_INTERVAL,
+        });
+    }
     let path = directory()?.join("updates.json");
     check_and_record_at(API, VERSION, &path, now())
 }
@@ -160,6 +167,9 @@ pub fn command(exe: &Path) -> Command {
 }
 
 pub fn install(exe: &Path) -> Result<Available, String> {
+    if !cfg!(windows) {
+        return Err("Automatic updates are not available for this platform.".into());
+    }
     let directory = directory()?;
     fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     let lock = OpenOptions::new()

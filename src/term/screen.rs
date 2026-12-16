@@ -8,6 +8,7 @@ use std::io::Write;
 
 use unicode_width::UnicodeWidthChar;
 
+#[cfg(windows)]
 use super::console::Console;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -272,6 +273,7 @@ impl Screen {
     }
 
     /// Diff against the previous frame and write the result to the console.
+    #[cfg(windows)]
     pub fn flush(&mut self, console: &Console) {
         self.out.clear();
         self.out.extend_from_slice(b"\x1b[?2026h");
