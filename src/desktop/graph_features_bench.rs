@@ -391,16 +391,19 @@ impl Desktop {
         if name == "graph-selection-boundary" {
             let app = &self.engine.app;
             assert!(app.history.complete);
-            let selected = app.selected_id().unwrap();
-            let mut expected_ids = std::collections::HashSet::new();
-            let mut cursor = Some(selected);
-            while let Some(id) = cursor {
-                assert!(expected_ids.insert(id));
-                cursor = app
-                    .history
-                    .index_of(&id)
-                    .and_then(|i| app.history.parents(i).first().copied());
-            }
+            // Hand-authored expectations are independent of the renderer and
+            // exclude newer descendants, protected bases and their older history.
+            let subjects: &[&str] = match self.graph_features.phase {
+                2 => &["Ended branch tip", "Ended branch ancestor"],
+                3 => &["Main parallel tip"],
+                _ => &[
+                    "Selected topic",
+                    "Topic ancestor",
+                    "Parallel side tip",
+                    "Parallel side ancestor",
+                ],
+            };
+            assert_eq!(app.history.subject(app.selected), subjects[0]);
             let mut highlighted = 0;
             let paints = self.graph_features.paints.borrow();
             for (index, record) in app.history.commits.iter().enumerate() {
@@ -415,10 +418,20 @@ impl Desktop {
                     bounds.right() <= window.viewport_size().width
                         && bounds.bottom() <= window.viewport_size().height
                 );
-                let expected = expected_ids.contains(&record.id);
+                let expected = subjects.contains(&app.history.subject(index));
                 let actual = self
                     .graph_selected_path
                     .node_on_path(row, record.node_lane as usize);
+                let combined = self
+                    .graph_hover
+                    .combined_row(&self.graph_selected_path, row);
+                assert_eq!(
+                    combined
+                        .get(record.node_lane as usize)
+                        .is_some_and(|f| f & crate::graph::hover::GLYPH != 0),
+                    expected,
+                    "hover changed the set of highlighted nodes"
+                );
                 assert_eq!(
                     actual,
                     expected,
@@ -427,18 +440,15 @@ impl Desktop {
                 );
                 highlighted += usize::from(actual);
             }
-            assert_eq!(
-                highlighted,
-                if self.graph_features.phase == 2 { 4 } else { 2 }
-            );
+            assert_eq!(highlighted, subjects.len());
             assert_eq!(self.selected_commits.count(app.selected_id()), 1);
             assert_eq!(app.head_id(), self.graph_features.head);
             drop(paints);
-            if self.graph_features.phase < 3 {
-                let name = if self.graph_features.phase == 1 {
-                    "ended-topic"
-                } else {
-                    "selected-topic"
+            if self.graph_features.phase < 4 {
+                let name = match self.graph_features.phase {
+                    1 => "ended-topic",
+                    2 => "main",
+                    _ => "selected-topic",
                 };
                 let target = app
                     .refs
@@ -450,7 +460,12 @@ impl Desktop {
                     .unwrap()
                     .id;
                 let index = app.history.index_of(&target).unwrap();
+                let main = app.history.index_of(&app.head_id().unwrap()).unwrap();
                 self.action(Action::Select(index, false), window, cx);
+                // Leave the pointer on main when selection returns to the topic.
+                if self.graph_features.phase == 3 {
+                    self.hover_commit(main, true, cx);
+                }
                 self.graph_features.paints.borrow_mut().clear();
                 self.graph_features.phase += 1;
                 return;

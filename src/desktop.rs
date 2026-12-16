@@ -2666,10 +2666,11 @@ impl Desktop {
                 }
                 v.engine.app.list_rows = range.len().max(1);
                 v.engine.app.scroll = range.start;
-                v.graph_hover.update(&v.engine.app, range.clone());
                 let selected_ids = v.selected_commits.ids(v.engine.app.selected_id());
                 v.graph_selected_path
                     .select_many(&v.engine.app, range.clone(), &selected_ids);
+                v.graph_hover
+                    .update(&v.engine.app, range.clone(), &mut v.graph_selected_path);
                 let app = &v.engine.app;
                 range
                     .map(|row_index| {
@@ -4841,10 +4842,10 @@ fn pending_graph_canvas(
             for outline in [true, false] {
                 for (i, cell) in cells.iter().enumerate().take(tracks.capacity) {
                     let center = tracks.center(bounds, i);
-                    let highlighted = hovered
-                        .get(i)
-                        .is_some_and(|flag| flag & crate::graph::hover::GLYPH != 0);
-                    if outline && !highlighted {
+                    let mark = hovered.get(i).copied().unwrap_or(0);
+                    if outline
+                        && mark & (crate::graph::selection::UP | crate::graph::selection::DOWN) == 0
+                    {
                         continue;
                     }
                     let color = if outline {
@@ -4854,7 +4855,7 @@ fn pending_graph_canvas(
                     };
                     let track_width = px(if outline { 6. } else { 2. });
                     if i == lane {
-                        if incoming {
+                        if incoming && (!outline || mark & crate::graph::selection::UP != 0) {
                             paint_graph_connection(
                                 window,
                                 fill(
@@ -4869,6 +4870,9 @@ fn pending_graph_canvas(
                                 ),
                                 trace.as_ref(),
                             );
+                        }
+                        if outline && mark & crate::graph::selection::DOWN == 0 {
+                            continue;
                         }
                         // Stop at the rim so the pending marker stays hollow on every background.
                         let start = center.y + px(GRAPH_NODE_RADIUS);
@@ -4994,14 +4998,15 @@ fn graph_canvas(
                     let center = tracks.center(bounds, i);
                     let x = center.x;
                     let middle = center.y;
-                    let highlighted = hover & crate::graph::hover::GLYPH != 0;
+                    use crate::graph::selection::{DOWN, LEFT, RIGHT, UP};
+                    let highlighted = hover & (UP | DOWN) != 0;
                     let base = graph_color(*c, flags.get(i).copied().unwrap_or(0));
                     let color = if outline && highlighted {
                         rgb(palette().pending_line).into()
                     } else {
                         base
                     };
-                    let connector = hover & crate::graph::hover::CONNECTOR != 0;
+                    let connector = hover & (LEFT | RIGHT) != 0;
                     let connector_color = if outline && connector {
                         rgb(palette().pending_line).into()
                     } else {
@@ -5016,6 +5021,8 @@ fn graph_canvas(
                     } else {
                         (graph_connects_top(k), graph_connects_bottom(k))
                     };
+                    let top = top && (!outline || hover & UP != 0);
+                    let bottom = bottom && (!outline || hover & DOWN != 0);
                     // Bend single-lane turns into their node. Longer crossings
                     // keep the straight shared segment and both hit-test lanes.
                     if (!outline || (highlighted && connector))
@@ -5054,7 +5061,7 @@ fn graph_canvas(
                             trace.as_ref(),
                         );
                     }
-                    if (!outline || connector) && connects_left(k) {
+                    if (!outline || hover & LEFT != 0) && connects_left(k) {
                         paint_graph_connection(
                             window,
                             fill(
@@ -5067,7 +5074,7 @@ fn graph_canvas(
                             trace.as_ref(),
                         );
                     }
-                    if (!outline || connector) && connects_right(k) {
+                    if (!outline || hover & RIGHT != 0) && connects_right(k) {
                         paint_graph_connection(
                             window,
                             fill(

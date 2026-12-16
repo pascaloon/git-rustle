@@ -1628,7 +1628,11 @@ impl Engine {
                         other => other,
                     };
                     match event {
+                        remote::Event::Protection { remote, rules } => {
+                            app.protection.update(remote, rules);
+                        }
                         remote::Event::Configured(remotes) => {
+                            app.protection.configure(&remotes);
                             if remotes.is_empty() && app.local_history.is_some() {
                                 self.preview_wanted = true;
                             }

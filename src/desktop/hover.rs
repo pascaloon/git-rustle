@@ -1,5 +1,6 @@
 use super::*;
-use crate::graph::hover::{FlatFlags, Row, trace};
+use crate::graph::hover::{Row, trace};
+use crate::graph::selection::{Boundaries, Path};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,6 +16,8 @@ struct Key {
     history_len: usize,
     commits: usize,
     refs_fingerprint: Option<u64>,
+    protection_revision: u64,
+    labels_revision: u64,
     cells: (usize, usize),
     search_generation: u64,
     // Partial results can replace/relayout the graph without changing generation.
@@ -29,11 +32,14 @@ pub(super) struct State {
     key: Option<Key>,
     first: usize,
     flags: Vec<Vec<u8>>,
-    flat: Option<FlatFlags>,
+    flat: Option<Path>,
+    preview: Option<Path>,
+    boundaries: Boundaries,
     // Selection traces once per anchor/graph revision. Scrolling copies only
     // the requested viewport; hover retains its strictly viewport-only trace.
     selection: Option<Box<State>>,
     selected_ids: Vec<gix::ObjectId>,
+    selection_changed: bool,
 }
 
 impl State {
@@ -43,6 +49,7 @@ impl State {
         self.key = None;
         self.flags.clear();
         self.flat = None;
+        self.preview = None;
     }
 
     fn identity_at(app: &crate::app::App, row: usize) -> Option<Anchor> {
@@ -86,11 +93,18 @@ impl State {
         )
     }
 
-    pub fn update(&mut self, app: &crate::app::App, range: Range<usize>) {
-        self.update_inner(app, range, false);
+    pub fn update(&mut self, app: &crate::app::App, range: Range<usize>, selected: &mut State) {
+        let cache = selected.selection.get_or_insert_with(Box::default);
+        self.update_inner(app, range, Some(&mut cache.boundaries));
     }
 
-    fn update_inner(&mut self, app: &crate::app::App, range: Range<usize>, flat: bool) {
+    fn update_inner(
+        &mut self,
+        app: &crate::app::App,
+        range: Range<usize>,
+        preview: Option<&mut Boundaries>,
+    ) {
+        let flat = preview.is_none();
         let Some(anchor) = self.anchor else {
             self.clear();
             return;
@@ -108,6 +122,7 @@ impl State {
         if !range.contains(&anchor) {
             self.key = None;
             self.flags.clear();
+            self.preview = None;
             return;
         }
         let pending = (!app.search.active() && app.pending.exists()).then_some((
@@ -121,6 +136,8 @@ impl State {
             history_len: app.history.len(),
             commits: app.history.commits.as_ptr() as usize,
             refs_fingerprint: app.refs.as_ref().map(|refs| refs.fingerprint),
+            protection_revision: app.protection.revision,
+            labels_revision: app.labels_revision(),
             cells: (app.history.cells.as_ptr() as usize, app.history.cells.len()),
             search_generation: app.search.generation,
             search: app
@@ -140,7 +157,7 @@ impl State {
                 }),
             pending,
         };
-        if self.key.as_ref() == Some(&key) {
+        if self.key.as_ref() == Some(&key) && !self.selection_changed {
             return;
         }
         let pending_geometry = pending.filter(|(row, _, _)| range.contains(row)).map(|_| {
@@ -149,31 +166,67 @@ impl State {
                 .head_index
                 .and_then(|index| app.history.commits.get(index).map(|record| (index, record)));
             let lane = head.map_or(0, |(_, record)| record.node_lane as usize);
-            let cells = pending_graph_cells(
+            let mut cells = pending_graph_cells(
                 head.map_or(&[], |(index, _)| app.history.row_cells(index)),
                 lane,
             );
+            if flat && !app.pending.selected {
+                cells[lane] = GraphCell::new(CellKind::Vertical, cells[lane].color());
+            }
             (lane, cells, head.is_some())
         });
         if flat {
-            let flags = self.flat.get_or_insert_with(FlatFlags::default);
-            let selected: std::collections::HashSet<_> =
-                self.selected_ids.iter().copied().collect();
-            let mut anchors: Vec<_> = if selected.is_empty() && app.pending.selected {
-                vec![app.pending.row()]
+            let fresh = self.key.as_ref().is_none_or(|old| {
+                old.commits != key.commits
+                    || old.history_len != key.history_len
+                    || old.cells != key.cells
+                    || old.refs_fingerprint != key.refs_fingerprint
+                    || old.protection_revision != key.protection_revision
+                    || old.labels_revision != key.labels_revision
+            });
+            if fresh {
+                self.boundaries =
+                    Boundaries::new(app.protection.tips(app.refs.as_ref(), &app.ghost_branches));
+            }
+            let selected_pending =
+                self.selected_ids.is_empty() && app.pending.selected && pending.is_some();
+            let head = app
+                .pending
+                .head_index
+                .and_then(|index| app.history.commits.get(index))
+                .map(|rec| rec.id);
+            let ids = if selected_pending {
+                head.as_slice()
             } else {
-                range
-                    .clone()
-                    .filter(|&row| {
-                        app.history_index(row)
-                            .and_then(|index| app.history.commits.get(index))
-                            .is_some_and(|record| selected.contains(&record.id))
-                    })
-                    .collect()
+                &self.selected_ids
             };
-            anchors.iter_mut().for_each(|row| *row -= range.start);
-            flags.trace_many(range.len(), &anchors, |offset| {
-                let row = range.start + offset;
+            let start = if selected_pending {
+                app.pending.head_index.unwrap_or(0)
+            } else if ids.len() == 1 && app.selected_id() == Some(ids[0]) {
+                app.selected
+            } else {
+                0
+            };
+            let mut nodes =
+                self.boundaries
+                    .ancestors(&app.history, start, ids, selected_pending, |index| {
+                        if app.search.active() {
+                            app.search
+                                .result
+                                .as_ref()?
+                                .positions
+                                .get(index)
+                                .copied()
+                                .filter(|&row| row < app.graph_len())
+                        } else {
+                            Some(index + usize::from(pending.is_some_and(|p| index >= p.0)))
+                        }
+                    });
+            if selected_pending {
+                nodes.insert(0, (app.pending.row(), head.is_some()));
+            }
+            let flags = self.flat.get_or_insert_with(Path::default);
+            flags.build(&nodes, |row| {
                 if pending.is_some_and(|p| p.0 == row) {
                     let (lane, cells, parent) = pending_geometry.as_ref()?;
                     return Some(Row {
@@ -239,8 +292,43 @@ impl State {
             .iter()
             .position(|&row| row == anchor)
             .unwrap_or(usize::MAX);
+        let raw = trace(&rows, hovered);
+        self.preview = None;
+        // A hover is never an explicit selection. If the preview crosses
+        // protected history, redraw only the remaining topic edges. Reuse
+        // the selection's reachability cache even when the pointer moves.
+        if let Some(boundaries) = preview {
+            let mut clipped = false;
+            let mut nodes = Vec::new();
+            for (offset, (row, flags)) in rows.iter().zip(&raw).enumerate() {
+                if flags
+                    .get(row.node_lane)
+                    .is_none_or(|f| f & crate::graph::hover::GLYPH == 0)
+                {
+                    continue;
+                }
+                let position = positions[offset];
+                if app
+                    .history_index(position)
+                    .is_some_and(|i| boundaries.contains(&app.history, i))
+                {
+                    clipped = true;
+                    if position == anchor {
+                        nodes.clear();
+                        break;
+                    }
+                } else {
+                    nodes.push((offset, true));
+                }
+            }
+            if clipped {
+                let mut path = Path::default();
+                path.build(&nodes, |i| rows.get(i).copied());
+                self.preview = Some(path);
+            }
+        }
         self.flags = vec![Vec::new(); range.len()];
-        for (row, flags) in positions.into_iter().zip(trace(&rows, hovered)) {
+        for (row, flags) in positions.into_iter().zip(raw) {
             self.flags[row - range.start] = flags;
         }
         self.first = range.start;
@@ -267,14 +355,15 @@ impl State {
         let cached = self.selection.get_or_insert_with(Box::default);
         if cached.selected_ids != ids {
             cached.selected_ids = ids.to_vec();
-            cached.key = None;
+            cached.selection_changed = true;
         }
         if cached.anchor != Some(row) || cached.identity != identity {
             cached.anchor = Some(row);
             cached.identity = identity;
-            cached.key = None;
+            cached.selection_changed = true;
         }
-        cached.update_inner(app, 0..app.graph_len(), true);
+        cached.update_inner(app, 0..app.graph_len(), None);
+        cached.selection_changed = false;
         self.anchor = cached.anchor;
         self.identity = cached.identity;
         self.first = range.start;
@@ -283,11 +372,37 @@ impl State {
     }
 
     pub fn combined_row(&self, other: &Self, index: usize) -> Vec<u8> {
-        let mut flags = self.row(index);
-        let selected = other.row(index);
+        // Clicking a dot leaves the pointer on it. A hover preview must not
+        // extend the selected path above its anchor or past a protected base.
+        if self.anchor.is_some_and(|row| {
+            other
+                .row_slice(row)
+                .iter()
+                .any(|flag| flag & crate::graph::hover::GLYPH != 0)
+        }) {
+            return other.row(index);
+        }
+        let mut flags = if let Some(preview) = &self.preview {
+            index
+                .checked_sub(self.first)
+                .map(|row| preview.row(row).to_vec())
+                .unwrap_or_default()
+        } else {
+            let mut flags = self.row(index);
+            for flag in &mut flags {
+                if *flag & crate::graph::hover::GLYPH != 0 {
+                    *flag |= crate::graph::selection::UP | crate::graph::selection::DOWN;
+                }
+                if *flag & crate::graph::hover::CONNECTOR != 0 {
+                    *flag |= crate::graph::selection::LEFT | crate::graph::selection::RIGHT;
+                }
+            }
+            flags
+        };
+        let selected = other.row_slice(index);
         flags.resize(flags.len().max(selected.len()), 0);
         for (flag, selected) in flags.iter_mut().zip(selected) {
-            *flag |= selected;
+            *flag |= *selected;
         }
         flags
     }
@@ -300,16 +415,19 @@ impl State {
     }
 
     pub fn row(&self, index: usize) -> Vec<u8> {
+        self.row_slice(index).to_vec()
+    }
+
+    fn row_slice(&self, index: usize) -> &[u8] {
         if let Some(flat) = &self.flat {
             return index
                 .checked_sub(self.first)
-                .map_or_else(Vec::new, |index| flat.row(index).to_vec());
+                .map_or(&[][..], |index| flat.row(index));
         }
         index
             .checked_sub(self.first)
             .and_then(|i| self.flags.get(i))
-            .cloned()
-            .unwrap_or_default()
+            .map_or(&[], Vec::as_slice)
     }
 }
 
@@ -337,6 +455,194 @@ mod tests {
         gix::ObjectId::from_bytes_or_panic(&[n; 20])
     }
 
+    fn marked(app: &App, state: &State) -> Vec<u8> {
+        (0..app.graph_len())
+            .filter_map(|row| {
+                let i = app.history_index(row)?;
+                let rec = app.history.commits[i];
+                let lane = if app.search.active() {
+                    app.search.result.as_ref()?.graph[row].1
+                } else {
+                    rec.node_lane
+                };
+                state
+                    .node_on_path(row, lane as usize)
+                    .then_some(rec.id.as_bytes()[0])
+            })
+            .collect()
+    }
+
+    #[test]
+    fn cached_selection_reacts_to_protection_and_stops_on_each_merge_parent() {
+        use crate::git::{RefEntry, RefKind};
+        use crate::graph::selection::{DOWN, UP};
+        let mut app = App::new();
+        let mut layout = Layout::new();
+        // 8 is a newer descendant. 7 merges two lines. Each line reaches
+        // a different shared commit (4 or 3), neither of which is a tip.
+        // The stable branch contains 4 only through a merged second parent.
+        for (n, parents) in [
+            (10, vec![2, 4]),
+            (9, vec![3]),
+            (8, vec![7]),
+            (7, vec![6, 5]),
+            (6, vec![4]),
+            (5, vec![3]),
+            (4, vec![2]),
+            (3, vec![2]),
+            (2, vec![1]),
+            (1, vec![]),
+        ] {
+            let parents = parents.into_iter().map(id).collect::<Vec<_>>();
+            let row = layout.push(&id(n), &parents);
+            let parents = app.history.push_parents(&parents);
+            let cells = app.history.push_cells(&row.cells);
+            app.history.commits.push(CommitRec {
+                id: id(n),
+                parents,
+                author_time: 0,
+                author_offset: 0,
+                commit_time: 0,
+                author: Default::default(),
+                subject: Default::default(),
+                row: cells,
+                node_lane: row.node_lane,
+            });
+        }
+        app.set_refs(RefSnapshot {
+            refs: vec![
+                RefEntry {
+                    name: "origin/stable".into(),
+                    id: id(10),
+                    kind: RefKind::Remote,
+                },
+                RefEntry {
+                    name: "origin/release/v2".into(),
+                    id: id(9),
+                    kind: RefKind::Remote,
+                },
+            ],
+            ..Default::default()
+        });
+        app.selected = 3;
+        let mut state = State::default();
+        let range = 0..app.graph_len();
+        state.select(&app, range.clone());
+        assert_eq!(marked(&app, &state), [7, 6, 5, 4, 3, 2, 1]);
+        app.protection.configure(&[("origin".into(), "url".into())]);
+        app.protection
+            .update("origin".into(), vec!["stable".into(), "release/*".into()]);
+        state.select(&app, range.clone());
+        assert_eq!(marked(&app, &state), [7, 6, 5]);
+        let stroke =
+            |row: usize| state.row(row)[app.history.commits[row].node_lane as usize] & (UP | DOWN);
+        assert_eq!(stroke(3), DOWN);
+        assert_eq!(stroke(4), UP);
+        assert_eq!(stroke(5), UP);
+        assert!(state.row(6).is_empty());
+        assert!(state.row(7).is_empty());
+        assert_eq!(
+            state
+                .row(3)
+                .iter()
+                .filter(|&&flag| flag & DOWN != 0)
+                .count(),
+            2
+        );
+        let mut hover = State::default();
+        hover.hover(&app, 3, true);
+        hover.update(&app, range.clone(), &mut state);
+        for row in range.clone() {
+            assert_eq!(hover.combined_row(&state, row), state.row(row));
+        }
+        // Moving the pointer onto a protected commit cannot add a second path.
+        hover.hover(&app, 6, true);
+        hover.update(&app, range.clone(), &mut state);
+        for row in range.clone() {
+            assert_eq!(hover.combined_row(&state, row), state.row(row));
+        }
+        app.selected = 6;
+        state.select(&app, range.clone());
+        assert_eq!(marked(&app, &state), [4]);
+        assert_eq!(state.diagnostics().1, 1);
+        // A different unprotected hover path cannot leak into a protected base.
+        hover.hover(&app, 5, true);
+        hover.update(&app, range.clone(), &mut state);
+        assert!(hover.combined_row(&state, 7).iter().all(|&f| f == 0));
+        assert_ne!(
+            hover.combined_row(&state, 5)[app.history.commits[5].node_lane as usize] & GLYPH,
+            0
+        );
+        state.select_many(&app, range, &[id(5), id(6)]);
+        assert_eq!(marked(&app, &state), [6, 5]);
+        state.select_many(&app, 0..app.graph_len(), &[id(6), id(4)]);
+        assert_eq!(marked(&app, &state), [6, 4]);
+        assert_eq!(state.diagnostics().1, 2);
+    }
+
+    #[test]
+    fn pending_is_not_an_explicit_selection_of_protected_head() {
+        use crate::git::{RefEntry, RefKind};
+        let mut app = fixture();
+        app.set_refs(RefSnapshot {
+            head_id: Some(id(5)),
+            head_branch: Some("main".into()),
+            refs: vec![RefEntry {
+                name: "main".into(),
+                id: id(5),
+                kind: RefKind::Head,
+            }],
+            ..Default::default()
+        });
+        app.pending.selected = true;
+        let mut selected = State::default();
+        selected.select(&app, 0..app.graph_len());
+        assert!(marked(&app, &selected).is_empty());
+        assert_eq!(selected.diagnostics().1, 1);
+        assert!(selected.row(app.pending.row()).contains(&GLYPH));
+    }
+
+    #[test]
+    fn hidden_protected_base_cannot_jump_to_older_search_matches() {
+        use crate::git::{RefEntry, RefKind};
+        let mut app = fixture();
+        app.pending.selected = false;
+        app.selected = 0;
+        app.set_refs(RefSnapshot {
+            refs: vec![RefEntry {
+                name: "main".into(),
+                id: id(2),
+                kind: RefKind::Branch,
+            }],
+            ..Default::default()
+        });
+        let mut layout = Layout::new();
+        let rows = vec![0, 2, 5];
+        let graph = [(6, vec![id(4)]), (4, vec![id(1)]), (1, vec![])]
+            .into_iter()
+            .map(|(n, parents)| {
+                let row = layout.push(&id(n), &parents);
+                (row.cells, row.node_lane, vec![])
+            })
+            .collect();
+        app.search.text.value = "m: found".into();
+        app.search.result = Some(Matches {
+            generation: 0,
+            rows,
+            positions: vec![0, usize::MAX, 1, usize::MAX, usize::MAX, 2],
+            graph,
+            examined: 6,
+            total: 6,
+            done: true,
+            error: None,
+            unavailable: 0,
+        });
+        let mut state = State::default();
+        state.select(&app, 0..3);
+        assert_eq!(marked(&app, &state), [6, 4]);
+        assert_eq!(state.row(1)[0] & crate::graph::selection::DOWN, 0);
+    }
+
     #[test]
     fn selected_and_hovered_paths_coexist_and_selection_follows_pending_moves() {
         let mut app = fixture();
@@ -347,15 +653,13 @@ mod tests {
         let range = 0..app.graph_len();
         selected.select(&app, range.clone());
         hovered.hover(&app, app.pending.row() + 1, true);
-        hovered.update(&app, range.clone());
+        hovered.update(&app, range.clone(), &mut selected);
         for row in range.clone() {
             let union = hovered.combined_row(&selected, row);
             for (index, flag) in union.iter().enumerate() {
-                assert_eq!(
-                    *flag,
-                    hovered.row(row).get(index).copied().unwrap_or(0)
-                        | selected.row(row).get(index).copied().unwrap_or(0)
-                );
+                let original = hovered.row(row).get(index).copied().unwrap_or(0)
+                    | selected.row(row).get(index).copied().unwrap_or(0);
+                assert_eq!(*flag & original, original);
             }
         }
         hovered.clear();
@@ -409,11 +713,11 @@ mod tests {
                 .selection
                 .as_ref()
                 .unwrap()
-                .flat
+                .key
                 .as_ref()
                 .unwrap()
-                .len(),
-            app.graph_len()
+                .history_len,
+            app.history.len()
         );
         assert_eq!(state.diagnostics().0, 2);
     }
@@ -549,10 +853,10 @@ mod tests {
                 let range = first..first + 80;
                 selected.select(&app, range.clone());
                 hovered.hover(&app, first + step % 80, true);
-                hovered.update(&app, range.clone());
+                hovered.update(&app, range.clone(), &mut selected);
                 // A repeat frame exercises both cache hits and the row union.
                 selected.select(&app, range.clone());
-                hovered.update(&app, range.clone());
+                hovered.update(&app, range.clone(), &mut selected);
                 for row in range {
                     std::hint::black_box(hovered.combined_row(&selected, row));
                 }
@@ -576,15 +880,15 @@ mod tests {
         assert_ne!(pending_lane, other_lane);
         let mut state = State::default();
         assert!(state.hover(&app, 0, true));
-        state.update(&app, 0..app.graph_len());
+        state.update(&app, 0..app.graph_len(), &mut State::default());
         assert_ne!(state.row(pending)[other_lane] & GLYPH, 0);
         assert_eq!(state.row(pending)[pending_lane] & GLYPH, 0);
         assert!(state.hover(&app, pending + 1, true));
-        state.update(&app, 0..app.graph_len());
+        state.update(&app, 0..app.graph_len(), &mut State::default());
         assert_ne!(state.row(pending)[pending_lane] & GLYPH, 0);
         assert_eq!(state.row(pending)[other_lane] & GLYPH, 0);
         assert!(state.hover(&app, pending + 1, false));
-        state.update(&app, 0..app.graph_len());
+        state.update(&app, 0..app.graph_len(), &mut State::default());
         assert_eq!(state.diagnostics(), (0, 0));
     }
 
@@ -638,7 +942,7 @@ mod tests {
         });
         let mut state = State::default();
         state.hover(&app, 0, true);
-        state.update(&app, 0..2);
+        state.update(&app, 0..2, &mut State::default());
         assert_ne!(state.row(0)[0] & GLYPH, 0);
         let result = app.search.result.as_mut().unwrap();
         result.graph = vec![
@@ -653,17 +957,17 @@ mod tests {
                 Vec::new(),
             ),
         ];
-        state.update(&app, 0..2);
+        state.update(&app, 0..2, &mut State::default());
         assert_eq!(state.row(0)[0], 0);
         assert_ne!(state.row(0)[1] & GLYPH, 0);
         // Progress can replace the commit under a stationary pointer without
         // changing the query generation or result count.
         app.search.result.as_mut().unwrap().rows.swap(0, 1);
-        state.update(&app, 0..2);
+        state.update(&app, 0..2, &mut State::default());
         assert!(state.anchor.is_none());
         assert_eq!(state.diagnostics(), (0, 0));
         assert!(state.hover(&app, 0, true));
-        state.update(&app, 0..2);
+        state.update(&app, 0..2, &mut State::default());
         assert_ne!(state.row(0)[1] & GLYPH, 0);
     }
 
@@ -673,17 +977,17 @@ mod tests {
         let row = app.pending.row() + 1;
         let mut state = State::default();
         state.hover(&app, row, true);
-        state.update(&app, 0..app.graph_len());
+        state.update(&app, 0..app.graph_len(), &mut State::default());
         app.install_pending(Ok(Snapshot {
             head: Some(id(5)),
             branch: Some("main".into()),
             ..Default::default()
         }));
-        state.update(&app, 0..app.graph_len());
+        state.update(&app, 0..app.graph_len(), &mut State::default());
         assert!(state.anchor.is_none());
         assert_eq!(state.diagnostics(), (0, 0));
         assert!(state.hover(&app, row - 1, true));
-        state.update(&app, 0..app.graph_len());
+        state.update(&app, 0..app.graph_len(), &mut State::default());
         assert!(state.diagnostics().1 > 0);
     }
 
@@ -694,10 +998,10 @@ mod tests {
         let lane = app.history.commits[app.pending.head_index.unwrap()].node_lane as usize;
         let mut state = State::default();
         state.hover(&app, row, true);
-        state.update(&app, 0..1); // The list's initial row-height measurement.
+        state.update(&app, 0..1, &mut State::default()); // The list's initial row-height measurement.
         assert_eq!(state.anchor, Some(row));
         assert_eq!(state.diagnostics(), (0, 0));
-        state.update(&app, 0..app.graph_len());
+        state.update(&app, 0..app.graph_len(), &mut State::default());
         assert_eq!(state.anchor, Some(row));
         assert_ne!(state.row(app.pending.row())[lane] & GLYPH, 0);
     }

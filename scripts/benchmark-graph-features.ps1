@@ -39,16 +39,19 @@ function New-SelectionBoundaryFixture([string]$Fixture){
     $oids=@{}
     Set-Content -LiteralPath (Join-Path $Fixture 'file.txt') -Value 'Read-only lane reuse fixture'
     Graph-Git $Fixture @('add','.')|Out-Null
-    $env:GIT_AUTHOR_DATE=$env:GIT_COMMITTER_DATE='2001-01-01T00:00:01Z'
-    Graph-Git $Fixture @('commit','-m','Shared root')|Out-Null
-    $oids[1]=Graph-Git $Fixture @('rev-parse','HEAD')
+    $env:GIT_AUTHOR_DATE=$env:GIT_COMMITTER_DATE='2001-01-01T00:00:00Z'
+    Graph-Git $Fixture @('commit','-m','Older protected history')|Out-Null
+    $oids[0]=Graph-Git $Fixture @('rev-parse','HEAD')
     $tree=Graph-Git $Fixture @('rev-parse','HEAD^{tree}')
-    foreach($entry in @(@(2,1,'Parallel side ancestor'),@(4,2,'Parallel side tip'),@(6,1,'Unrelated branch convergence'),@(7,6,'Ended branch ancestor'),@(8,7,'Ended branch tip'),@(9,6,'Main parallel tip'),@(5,1,'Selected topic'))){
+    foreach($entry in @(@(1,0,'Protected base'),@(2,1,'Parallel side ancestor'),@(4,2,'Parallel side tip'),@(6,1,'Unrelated branch convergence'),@(7,6,'Ended branch ancestor'),@(8,7,'Ended branch tip'),@(9,6,'Main parallel tip'),@(3,1,'Topic ancestor'),@(5,3,'Selected topic'),@(10,5,'Newer topic commit'))){
         $n=[int]$entry[0];$parent=[int]$entry[1]
         $env:GIT_AUTHOR_DATE=$env:GIT_COMMITTER_DATE=('2001-01-01T00:00:{0:d2}Z'-f$n)
-        $oids[$n]=Graph-Git $Fixture @('commit-tree',$tree,'-p',$oids[$parent],'-m',$entry[2])
+        $parents=@('-p',$oids[$parent])
+        if($n -eq 5){$parents+=@('-p',$oids[4])}
+        $oids[$n]=Graph-Git $Fixture (@('commit-tree',$tree)+$parents+@('-m',$entry[2]))
     }
     Graph-Git $Fixture @('update-ref','refs/heads/main',$oids[9])|Out-Null
+    Graph-Git $Fixture @('branch','newer-topic',$oids[10])|Out-Null
     Graph-Git $Fixture @('branch','ended-topic',$oids[8])|Out-Null
     Graph-Git $Fixture @('branch','selected-topic',$oids[5])|Out-Null
     Graph-Git $Fixture @('branch','parallel-side',$oids[4])|Out-Null

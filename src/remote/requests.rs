@@ -152,6 +152,48 @@ impl<'a> Client<'a> {
         Ok(response)
     }
 
+    /// Fetch only protection rules, independently of the (often very large)
+    /// branch browser. A failed page must never expose a partial rule set.
+    pub(crate) fn protected_branches(
+        &mut self,
+        force: bool,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Vec<String>, String> {
+        let key = "protected-branches";
+        if !force && let Some(names) = self.read(key, TTL) {
+            return Ok(names);
+        }
+        let endpoint = match self.remote.provider {
+            Provider::Github => format!("{}?protected=true&", self.remote.endpoint),
+            Provider::Gitlab => format!("{}/protected_branches?", root(self.remote)),
+        };
+        let mut names = Vec::new();
+        for page in 1..=super::MAX_PAGES {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("Cancelled".into());
+            }
+            let response = self.get(&format!("{endpoint}per_page=100&page={page}"))?;
+            #[derive(Deserialize)]
+            struct Rule {
+                name: String,
+                protected: Option<bool>,
+            }
+            let rules: Vec<Rule> = serde_json::from_slice(&response.body)
+                .map_err(|_| "Invalid protected branch response")?;
+            let more = response.next.unwrap_or(rules.len() == 100);
+            for rule in rules {
+                if !rule.name.is_empty() && rule.protected != Some(false) {
+                    names.push(rule.name);
+                }
+            }
+            if !more {
+                self.write(key, &names);
+                return Ok(names);
+            }
+        }
+        Err("Protected branch page limit exceeded".into())
+    }
+
     pub fn metadata(&mut self, force: bool) -> Result<Metadata, String> {
         if !force && let Some(data) = self.read("metadata", TTL) {
             return Ok(data);
@@ -632,6 +674,60 @@ mod tests {
             no_cache: true,
             photos: Some(super::super::avatars::Cache::at(path.join("photos"))),
         }
+    }
+
+    #[test]
+    fn protection_queries_use_provider_filters_and_complete_pages() {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        for (provider, endpoint, next) in [
+            (
+                Provider::Github,
+                "/repos/team/project/branches?protected=true&",
+                "Link: <unused>; rel=\"next\"\r\n",
+            ),
+            (
+                Provider::Gitlab,
+                "/api/v4/projects/team%2Fproject/protected_branches?",
+                "X-Next-Page: 2\r\n",
+            ),
+        ] {
+            let (url, server) = server(vec![
+                (
+                    200,
+                    next,
+                    json!([{"name":"stable","protected":true},{"name":"topic","protected":false}]),
+                ),
+                (200, "", json!([{"name":"release/*"}])),
+            ]);
+            let dir = tempfile::tempdir().unwrap();
+            let remote = fixture(provider, &url, dir.path());
+            let names = client(dir.path(), &remote)
+                .protected_branches(true, &cancel)
+                .unwrap();
+            assert_eq!(names, ["stable", "release/*"]);
+            let requests = server.join().unwrap();
+            for (i, request) in requests.iter().enumerate() {
+                assert!(
+                    request.starts_with(&format!("GET {endpoint}per_page=100&page={} ", i + 1))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn incomplete_protection_list_is_discarded() {
+        let (url, server) = server(vec![
+            (200, "X-Next-Page: 2\r\n", json!([{"name":"topic"}])),
+            (503, "", json!({})),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let remote = fixture(Provider::Gitlab, &url, dir.path());
+        assert!(
+            client(dir.path(), &remote)
+                .protected_branches(true, &false.into())
+                .is_err()
+        );
+        server.join().unwrap();
     }
 
     #[test]

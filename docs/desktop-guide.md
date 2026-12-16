@@ -59,6 +59,13 @@ divider before **Commit** to see more lanes. Double-click it to restore automati
 sizing.
 
 Select a commit to see its message, author, parents, and changed files.
+The highlight follows every parent and excludes commits already reachable
+from any protected branch, including commits merged into it. Select a protected
+commit explicitly to mark just that commit. Hovering never adds protected
+commits to the highlight. Git Rustle checks GitHub and GitLab protection
+rules in the background. When rules are unavailable or empty it uses `main`
+and `master`. Without a matching branch it follows the available parents.
+
 Double-click it for a side-by-side diff against its first parent. Ctrl+click
 to select more commits and expand their details. With exactly two selected,
 press Enter to compare them. **Compare with base…** shows what changed

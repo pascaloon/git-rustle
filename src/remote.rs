@@ -50,6 +50,10 @@ pub struct Update {
 
 pub enum Event {
     Configured(Vec<(String, String)>),
+    Protection {
+        remote: String,
+        rules: Vec<String>,
+    },
     Branches(Update),
     /// Cache-only graph seed; never overwrites fresher in-memory verified heads.
     HeadsCached {
@@ -1271,6 +1275,7 @@ pub fn discover_scoped(
     cancel: &std::sync::atomic::AtomicBool,
     emit: impl Fn(Event) + Sync,
 ) {
+    let mut providers = Vec::new();
     match configured(path) {
         Ok((remotes, unsupported, upstreams)) => {
             emit(Event::Configured(
@@ -1335,10 +1340,25 @@ pub fn discover_scoped(
                     });
                 }
             });
+            providers = remotes;
         }
         Err(error) => emit(Event::Status(error)),
     }
     emit(Event::Done);
+    // The graph and branch browser never wait for protection metadata.
+    // Send each result through the same generation-checked worker channel.
+    for remote in providers {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+        let rules = requests::Client::new(path, &remote, no_cache)
+            .and_then(|mut client| client.protected_branches(force, cancel))
+            .unwrap_or_default();
+        emit(Event::Protection {
+            remote: remote.name,
+            rules,
+        });
+    }
 }
 
 #[cfg(test)]
