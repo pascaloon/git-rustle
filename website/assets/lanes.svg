@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 420" fill="none" stroke-width="2">
+  <!-- The two ends of the graph frame the heading at the center. -->
+  <g stroke="#68c6f7">
+    <path d="M-20 88h118c56 0 48 78 106 78h307"/>
+    <circle cx="87" cy="88" r="5" fill="#68c6f7"/>
+    <circle cx="222" cy="166" r="5" fill="#68c6f7"/>
+    <path d="M1262 244c110 0 65-92 158-92h40"/>
+    <circle cx="1262" cy="244" r="5" fill="#68c6f7"/>
+    <circle cx="1420" cy="152" r="5" fill="#68c6f7"/>
+  </g>
+  <g stroke="#b79afa">
+    <path d="M-20 302h140c74 0 60-86 131-86"/>
+    <circle cx="47" cy="302" r="5" fill="#b79afa"/>
+    <circle cx="139" cy="300" r="5" fill="#b79afa"/>
+    <path d="M1460 94h-191c-50 0-48 72-102 72H925"/>
+    <circle cx="1311" cy="94" r="5" fill="#b79afa"/>
+    <circle cx="1167" cy="166" r="5" fill="#b79afa"/>
+  </g>
+  <g stroke="#6dd7ac">
+    <path d="M1450 310h-116c-49 0-47-66-94-66"/>
+    <circle cx="1360" cy="310" r="5" fill="#6dd7ac"/>
+    <path d="M-20 250h62c53 0 54-84 107-84h53"/>
+    <circle cx="154" cy="166" r="5" fill="#6dd7ac"/>
+  </g>
+  <g stroke="#ff9c58">
+    <path d="M-10 166h43c44 0 43 50 93 50h190c51 0 54 53 107 53h72"/>
+    <path d="M1490 197h-169c-52 0-45 47-100 47H956"/>
+    <g fill="#ff9c58">
+      <circle cx="32" cy="166" r="5"/><circle cx="141" cy="216" r="5"/>
+      <circle cx="315" cy="216" r="5"/><circle cx="423" cy="269" r="5"/>
+      <circle cx="1040" cy="244" r="5"/><circle cx="1187" cy="244" r="5"/>
+      <circle cx="1321" cy="197" r="5"/><circle cx="1420" cy="197" r="5"/>
+    </g>
+    <circle cx="141" cy="216" r="11" opacity=".45"/><circle cx="1321" cy="197" r="11" opacity=".45"/>
+  </g>
+</svg>

@@ -1,88 +1,86 @@
-/* Git Rustle website — vanilla JS, no dependencies. */
-(function () {
-  "use strict";
+const root = document.documentElement;
+const themeButton = document.querySelector("#theme");
+const views = document.querySelectorAll("[data-view]");
+const preview = document.querySelector("#preview");
+const screenshot = preview.querySelector("img");
+const caption = document.querySelector("figcaption");
+const dialog = document.querySelector("dialog");
+const selectedView = () => document.querySelector('[data-view][aria-pressed="true"]');
 
-  document.documentElement.classList.remove("no-js");
-
-  var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-  /* ── Scroll reveal ─────────────────────────────────────────── */
-  var revealTargets = document.querySelectorAll(".reveal, .app");
-  if ("IntersectionObserver" in window && !reduceMotion) {
-    var io = new IntersectionObserver(function (entries) {
-      for (var i = 0; i < entries.length; i++) {
-        if (entries[i].isIntersecting) {
-          entries[i].target.classList.add("in");
-          io.unobserve(entries[i].target);
-        }
-      }
-    }, { rootMargin: "0px 0px -8% 0px", threshold: 0.08 });
-    revealTargets.forEach(function (el) { io.observe(el); });
-  } else {
-    revealTargets.forEach(function (el) { el.classList.add("in"); });
+function showView(view) {
+  for (const button of views) {
+    button.setAttribute("aria-pressed", String(button === view));
   }
+  const name = view.textContent.trim();
+  const src = "assets/" + view.dataset.view + "-" + root.dataset.theme + ".webp";
+  preview.href = src;
+  preview.setAttribute("aria-label", "Enlarge " + name + " screenshot");
+  screenshot.src = src;
+  screenshot.alt = "Git Rustle showing " + name + " in the " + root.dataset.theme + " theme.";
+  caption.textContent = view.dataset.description;
+}
 
-  /* ── Hero parallax: icon tilts and streaks shift with the pointer ── */
-  var hero = document.querySelector(".hero");
-  var icon = document.querySelector(".hero-icon");
-  var streaks = document.querySelectorAll(".streaks span");
-  if (hero && icon && !reduceMotion && window.matchMedia("(pointer: fine)").matches) {
-    var raf = 0, px = 0, py = 0;
-    var apply = function () {
-      raf = 0;
-      icon.style.transform = "rotate3d(" + (-py).toFixed(3) + "," + px.toFixed(3) + ",0," + (Math.hypot(px, py) * 7).toFixed(2) + "deg)";
-      for (var i = 0; i < streaks.length; i++) {
-        var depth = (i % 4 + 1) * 6;
-        streaks[i].style.setProperty("--px", (px * depth).toFixed(1) + "px");
-      }
-    };
-    hero.addEventListener("pointermove", function (e) {
-      var r = hero.getBoundingClientRect();
-      px = (e.clientX - r.left) / r.width * 2 - 1;
-      py = (e.clientY - r.top) / r.height * 2 - 1;
-      if (!raf) raf = requestAnimationFrame(apply);
-    }, { passive: true });
-    hero.addEventListener("pointerleave", function () {
-      px = 0; py = 0;
-      if (!raf) raf = requestAnimationFrame(apply);
-    });
-  }
+function setTheme(theme) {
+  root.dataset.theme = theme;
+  const dark = theme === "dark";
+  themeButton.querySelector("use").setAttribute("href", dark ? "#sun" : "#moon");
+  themeButton.title = dark ? "Switch to light theme" : "Switch to dark theme";
+  themeButton.setAttribute("aria-label", themeButton.title);
+  document.querySelector('meta[name="theme-color"]').content =
+    getComputedStyle(root).getPropertyValue("--bg").trim();
+  showView(selectedView());
+}
 
-  /* ── Card hover spotlight follows the cursor ───────────────── */
-  var cards = document.querySelectorAll(".card");
-  if (window.matchMedia("(pointer: fine)").matches) {
-    cards.forEach(function (card) {
-      card.addEventListener("pointermove", function (e) {
-        var r = card.getBoundingClientRect();
-        card.style.setProperty("--mx", (e.clientX - r.left) + "px");
-        card.style.setProperty("--my", (e.clientY - r.top) + "px");
-      }, { passive: true });
-    });
-  }
+let initialTheme = "dark";
+try {
+  if (localStorage.getItem("git-rustle:theme") === "light") initialTheme = "light";
+} catch { /* Storage is optional. */ }
+setTheme(initialTheme);
+themeButton.hidden = false;
+root.classList.add("js");
+themeButton.addEventListener("click", () => {
+  setTheme(root.dataset.theme === "dark" ? "light" : "dark");
+  try {
+    localStorage.setItem("git-rustle:theme", root.dataset.theme);
+  } catch { /* Keep the selection for this page. */ }
+});
 
-  /* ── Latest version: progressive enhancement via GitHub API ── */
-  var versionEls = document.querySelectorAll("[data-version]");
-  if (versionEls.length && typeof fetch === "function") {
-    var key = "git-rustle:latest";
-    var cached = null;
-    try { cached = JSON.parse(sessionStorage.getItem(key) || "null"); } catch (_) { /* ignore */ }
-    var setVersion = function (tag) {
-      if (!tag || !/^v?\d+\.\d+\.\d+/.test(tag)) return;
-      versionEls.forEach(function (el) { el.textContent = tag; });
-    };
-    if (cached && cached.tag) {
-      setVersion(cached.tag);
-    } else {
-      fetch("https://api.github.com/repos/pascaloon/git-rustle/releases/latest", {
-        headers: { Accept: "application/vnd.github+json" }
-      }).then(function (res) {
-        return res.ok ? res.json() : null;
-      }).then(function (json) {
-        if (json && json.tag_name) {
-          setVersion(json.tag_name);
-          try { sessionStorage.setItem(key, JSON.stringify({ tag: json.tag_name })); } catch (_) { /* ignore */ }
-        }
-      }).catch(function () { /* keep static fallback */ });
-    }
+for (const view of views) {
+  view.addEventListener("click", () => showView(view));
+}
+
+preview.addEventListener("click", (event) => {
+  if (!dialog.showModal || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  const enlarged = dialog.querySelector("img");
+  enlarged.src = screenshot.src;
+  enlarged.alt = screenshot.alt;
+  dialog.showModal();
+  // On phones, start at the relevant pane of the full-width screenshot.
+  const viewport = dialog.querySelector("div");
+  const offset = (viewport.scrollWidth - viewport.clientWidth) * Number(selectedView().dataset.focus);
+  viewport.scrollTo(offset, 0);
+});
+dialog.addEventListener("click", (event) => {
+  if (event.target === dialog) dialog.close();
+});
+
+// The download and release links work even if the API is unavailable.
+async function loadVersion() {
+  const key = "git-rustle:latest";
+  let tag;
+  try {
+    tag = JSON.parse(sessionStorage.getItem(key))?.tag;
+  } catch { /* Ignore inaccessible or invalid cache entries. */ }
+  if (!tag) {
+    const response = await fetch("https://api.github.com/repos/pascaloon/git-rustle/releases/latest");
+    if (!response.ok) return;
+    tag = (await response.json()).tag_name;
   }
-})();
+  if (!/^v?\d+\.\d+\.\d+$/.test(tag)) return;
+  for (const version of document.querySelectorAll("[data-version]")) version.textContent = tag;
+  try {
+    sessionStorage.setItem(key, JSON.stringify({ tag }));
+  } catch { /* Caching is optional. */ }
+}
+loadVersion().catch(() => {});
