@@ -88,28 +88,6 @@ pub fn format_relative(secs: i64, now: i64) -> String {
     format!("{n}{unit}")
 }
 
-/// Longer relative age for the details panel: `3 days ago`.
-pub fn format_relative_long(secs: i64, now: i64) -> String {
-    let delta = now - secs;
-    if delta < 60 {
-        return "just now".into();
-    }
-    let (n, unit) = if delta < 3600 {
-        (delta / 60, "minute")
-    } else if delta < 86_400 {
-        (delta / 3600, "hour")
-    } else if delta < 7 * 86_400 {
-        (delta / 86_400, "day")
-    } else if delta < 30 * 86_400 {
-        (delta / (7 * 86_400), "week")
-    } else if delta < 365 * 86_400 {
-        (delta / (30 * 86_400), "month")
-    } else {
-        (delta / (365 * 86_400), "year")
-    };
-    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
-}
-
 pub fn now_unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -141,7 +119,6 @@ mod tests {
         assert_eq!(format_relative(1000, 1000 + 30), "now");
         assert_eq!(format_relative(1000, 1000 + 3 * 3600), "3h");
         assert_eq!(format_relative(1000, 1000 + 40 * 86_400), "1mo");
-        assert_eq!(format_relative_long(1000, 1000 + 86_400), "1 day ago");
     }
     #[test]
     fn calendar_cleanup_cutoff_clamps_month_ends() {

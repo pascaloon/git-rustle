@@ -772,21 +772,20 @@ impl Desktop {
             assert_eq!(self.commit_blocker(), Some("Enter a commit message"));
             self.commit_checked(window, cx);
             assert!(!self.engine.app.pending.busy && self.engine.app.pending.request.is_none());
-            self.engine.app.pending.description.value =
-                "Detached commit stays above its parent".into();
+            self.engine.app.pending.description = "Detached commit stays above its parent".into();
             self.action(Action::CheckAll(false), window, cx);
             assert_eq!(self.commit_blocker(), Some("Select at least one file"));
             self.commit_checked(window, cx);
             assert!(!self.engine.app.pending.busy && self.engine.app.pending.request.is_none());
             self.action(Action::CheckAll(true), window, cx);
-            self.engine.app.pending.branch.value = "invalid..branch".into();
+            self.engine.app.pending.branch = "invalid..branch".into();
             assert_eq!(
                 self.commit_blocker(),
                 Some("Choose a valid new branch name")
             );
             self.commit_checked(window, cx);
             assert!(!self.engine.app.pending.busy && self.engine.app.pending.request.is_none());
-            self.engine.app.pending.branch.value.clear();
+            self.engine.app.pending.branch.clear();
             assert!(self.commit_blocker().is_none());
             self.graph_features.paints.borrow_mut().clear();
             self.graph_features.phase = 3;

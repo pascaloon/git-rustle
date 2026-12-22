@@ -852,37 +852,6 @@ fn load_one(
     load_cached(path, remote, force, location, token, cancel, emit);
 }
 
-pub fn test_connection(
-    path: &Path,
-    remote: &Remote,
-    replacement: Option<&str>,
-    forget: bool,
-) -> Result<String, String> {
-    let saved = if forget || replacement.is_some() {
-        None
-    } else {
-        crate::provider_settings::token(remote)?.or(crate::credentials::read(&remote.endpoint)?)
-    };
-    let mut token = replacement
-        .map(str::to_string)
-        .or(saved)
-        .or_else(|| env_token(remote));
-    let http = Http::new();
-    let mut response = http.get(remote, 1, None, token.as_deref())?;
-    if matches!(response.status, 401 | 403 | 404) && token.is_none() {
-        token = helper_token(path, remote);
-        if token.is_some() {
-            response = http.get(remote, 1, None, token.as_deref())?;
-        }
-    }
-    let page = parse_page(remote.provider, response, None)?;
-    Ok(format!(
-        "Connected: {} branches on the first page{}",
-        page.branches.len(),
-        if page.more { " (more available)" } else { "" }
-    ))
-}
-
 fn load_cached(
     path: &Path,
     remote: &Remote,
@@ -1539,7 +1508,7 @@ mod tests {
     }
 
     #[test]
-    fn connection_test_checks_one_page_without_saving_or_fetching() {
+    fn first_page_sends_token_and_reports_more_results() {
         let body = serde_json::to_vec(
             &serde_json::json!([{"name":"main", "commit":{"id":"a".repeat(40)}}]),
         )
@@ -1548,10 +1517,12 @@ mod tests {
         let mut remote =
             Remote::parse("origin", "git@work-alias:team/project.git", Some("gitlab")).unwrap();
         remote.endpoint = format!("{url}/api/v4/projects/team%2Fproject/repository/branches");
-        let dir = tempfile::tempdir().unwrap();
-        let result = test_connection(dir.path(), &remote, Some("synthetic-token"), false).unwrap();
-        assert!(result.contains("more available"));
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        let response = Http::new()
+            .get(&remote, 1, None, Some("synthetic-token"))
+            .unwrap();
+        let page = parse_page(remote.provider, response, None).unwrap();
+        assert!(page.more);
+        assert_eq!(page.branches.len(), 1);
         let requests = server.join().unwrap();
         assert_eq!(requests.len(), 1);
         assert!(

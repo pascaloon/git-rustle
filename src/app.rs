@@ -1,5 +1,4 @@
-#![allow(dead_code)] // Legacy adapters remain as regression-test references.
-//! Application state and input handling (no drawing here; see `ui`).
+//! Shared repository, selection, and view state.
 
 use std::collections::HashMap;
 
@@ -10,8 +9,6 @@ use crate::diff::filetree::TreeCursor;
 use crate::diffview::{DiffReq, DiffView};
 use crate::git::{CommitDetails, RefKind, RefSnapshot};
 use crate::model::History;
-use crate::term::{Button, KeyCode, KeyEvent, MouseEvent, MouseKind, Rect};
-use crate::ui::Areas;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RefreshMode {
@@ -19,22 +16,11 @@ pub enum RefreshMode {
     Full,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Focus {
-    List,
-    Details,
-    /// The changed-files tree at the bottom of the details panel.
-    Files,
-}
-
 /// Which screen is shown.
 pub enum Mode {
     Graph,
     Diff(Box<DiffView>),
 }
-
-/// Upper bound on marked commits (a diff needs exactly two).
-pub const MAX_MARKS: usize = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadState {
@@ -88,34 +74,19 @@ pub struct App {
 
     pub selected: usize,
     pub scroll: usize,
-    pub focus: Focus,
     pub details: Option<CommitDetails>,
     /// A workflow inspector can inspect a commit outside the graph's loaded range.
     inspection: Option<(ObjectId, Option<ObjectId>)>,
-    pub details_scroll: usize,
-    pub details_lines: usize,
-
-    /// Width of the details panel in cells.
-    pub right_width: u16,
-    pub dragging_splitter: bool,
-
-    /// Commits marked for diffing, in marking order (at most `MAX_MARKS`).
-    pub marks: Vec<ObjectId>,
     pub mode: Mode,
     pub parked_diff: Option<Box<DiffView>>,
-    /// Sidebar width for the diff view, remembered between views.
-    pub sidebar_width: u16,
     next_view_id: u32,
     /// Files changed by the selected commit (vs. its first parent).
     pub details_changes: Option<ChangeSet>,
     /// Explicit desktop multi-selection; single selection follows normal focus.
     details_selection: Vec<ObjectId>,
     pub details_cursor: TreeCursor,
-    /// Where the details panel drew the file tree, for hit-testing.
-    pub files_area: Rect,
     next_key: u32,
 
-    pub quit: bool,
     pub want_rewalk: bool,
     pub want_refresh: bool,
     pub refresh_request: Option<RefreshMode>,
@@ -152,24 +123,15 @@ impl App {
             startup_head_search: Some(0),
             selected: 0,
             scroll: 0,
-            focus: Focus::List,
             details: None,
             inspection: None,
-            details_scroll: 0,
-            details_lines: 0,
-            right_width: 0,
-            dragging_splitter: false,
-            marks: Vec::new(),
             mode: Mode::Graph,
             parked_diff: None,
-            sidebar_width: 32,
             next_view_id: 1,
             details_changes: None,
             details_selection: Vec::new(),
             details_cursor: TreeCursor::default(),
-            files_area: Rect::default(),
             next_key: 1,
-            quit: false,
             want_rewalk: false,
             want_refresh: false,
             refresh_request: None,
@@ -205,9 +167,7 @@ impl App {
     }
 
     pub fn clear_search(&mut self) {
-        self.search.text.value.clear();
-        self.search.text.cursor = 0;
-        self.search.editing = false;
+        self.search.text.clear();
         self.search.changed();
         self.ensure_visible();
         self.needs_redraw = true;
@@ -267,7 +227,7 @@ impl App {
         });
         Some(crate::search::Request {
             generation: self.search.generation,
-            text: self.search.text.value.clone(),
+            text: self.search.text.clone(),
             input: input.clone(),
         })
     }
@@ -346,7 +306,6 @@ impl App {
         self.pending.autofocus = !self.pending.known;
         self.startup_head_search = Some(0);
         self.focus_startup_head(true);
-        self.focus = Focus::List;
         self.needs_redraw = true;
     }
     pub fn select_graph(&mut self, row: usize) {
@@ -515,7 +474,7 @@ impl App {
             return;
         }
         self.sync_details_changes();
-        let error = if self.pending.description.value.trim().is_empty() {
+        let error = if self.pending.description.trim().is_empty() {
             Some("Enter a commit description")
         } else if self.pending.snapshot.conflicts {
             Some("Resolve file conflicts before committing")
@@ -545,35 +504,11 @@ impl App {
         self.pending.request = Some(crate::pending::Request {
             head: self.pending.snapshot.head,
             branch: self.pending.snapshot.branch.clone(),
-            new_branch: self.pending.branch.value.clone(),
-            description: self.pending.description.value.clone(),
+            new_branch: self.pending.branch.clone(),
+            description: self.pending.description.clone(),
             files,
         });
         self.needs_redraw = true;
-    }
-
-    pub fn is_marked(&self, id: &ObjectId) -> bool {
-        self.marks.contains(id)
-    }
-
-    /// Mark or unmark a commit; marking a third drops the oldest mark.
-    pub fn toggle_mark(&mut self, id: ObjectId) {
-        if let Some(i) = self.marks.iter().position(|m| *m == id) {
-            self.marks.remove(i);
-        } else {
-            if self.marks.len() >= MAX_MARKS {
-                self.marks.remove(0);
-            }
-            self.marks.push(id);
-        }
-        self.needs_redraw = true;
-    }
-
-    pub fn clear_marks(&mut self) {
-        if !self.marks.is_empty() {
-            self.marks.clear();
-            self.needs_redraw = true;
-        }
     }
 
     fn new_key(&mut self) -> u32 {
@@ -702,13 +637,7 @@ impl App {
             return;
         }
         self.details_changes = Some(self.new_changes(parent, id));
-        self.details_cursor = TreeCursor {
-            rows: self.details_cursor.rows,
-            ..TreeCursor::default()
-        };
-        if self.focus == Focus::Files {
-            self.focus = Focus::List;
-        }
+        self.details_cursor = TreeCursor::default();
         self.needs_redraw = true;
     }
 
@@ -782,8 +711,7 @@ impl App {
         self.details_changes.as_mut().filter(|c| c.key == key)
     }
 
-    /// `d`: diff the two marked commits (older on the left), or with fewer
-    /// marks the marked/selected commit against its parent.
+    /// Open the current inspection, pending changes, or selected commits.
     pub fn open_diff(&mut self) {
         if let Some(id) = self.inspected_id() {
             self.open_parent_diff(id);
@@ -801,12 +729,9 @@ impl App {
             self.open_selected_diff(&self.details_selection.clone());
             return;
         }
-        let ids = if self.marks.is_empty() {
-            self.selected_id().into_iter().collect()
-        } else {
-            self.marks.clone()
-        };
-        self.open_selected_diff(&ids);
+        if let Some(id) = self.selected_id() {
+            self.open_parent_diff(id);
+        }
     }
 
     /// Compare one commit with its parent, or exactly two selected commits.
@@ -856,28 +781,7 @@ impl App {
         self.parked_diff = None;
         let id = self.next_view_id;
         self.next_view_id += 1;
-        self.mode = Mode::Diff(Box::new(DiffView::new(
-            id,
-            changes,
-            cursor,
-            self.sidebar_width,
-        )));
-        self.needs_redraw = true;
-    }
-
-    pub fn close_diff(&mut self) {
-        if let Mode::Diff(view) = std::mem::replace(&mut self.mode, Mode::Graph) {
-            self.sidebar_width = view.sidebar_width;
-            // Hand a parent diff of the selected commit back to the details panel.
-            let selected = self.selected_id();
-            if (self.pending.selected && view.changes.checked.is_some())
-                || (Some(view.changes.new) == selected
-                    && view.changes.old == selected.and_then(|s| self.parent_of(&s)))
-            {
-                self.details_changes = Some(view.changes);
-                self.details_cursor = view.cursor;
-            }
-        }
+        self.mode = Mode::Diff(Box::new(DiffView::new(id, changes, cursor)));
         self.needs_redraw = true;
     }
 
@@ -934,34 +838,6 @@ impl App {
             }
             self.mode = Mode::Diff(view);
         }
-    }
-
-    fn files_tree_available(&self) -> bool {
-        self.details_changes
-            .as_ref()
-            .is_some_and(|c| c.loaded && !c.files.is_empty())
-    }
-
-    fn cycle_focus(&mut self) {
-        if self.pending.selected {
-            match self.focus {
-                Focus::List => {
-                    self.focus = Focus::Details;
-                    self.pending.field = 0;
-                }
-                Focus::Details if self.pending.field < 4 => self.pending.field += 1,
-                Focus::Details => self.focus = Focus::Files,
-                Focus::Files => self.focus = Focus::List,
-            }
-            self.needs_redraw = true;
-            return;
-        }
-        self.focus = match self.focus {
-            Focus::List => Focus::Details,
-            Focus::Details if self.files_tree_available() => Focus::Files,
-            Focus::Details | Focus::Files => Focus::List,
-        };
-        self.needs_redraw = true;
     }
 
     pub fn head_id(&self) -> Option<ObjectId> {
@@ -1147,12 +1023,39 @@ impl App {
         self.needs_redraw = true;
     }
 
+    /// Jump to the chosen tip or request its missing remote history.
+    pub fn jump_to_branch(&mut self) -> bool {
+        let Some(target) = self.branches.chosen().map(|e| e.target.clone()) else {
+            return false;
+        };
+        let Ok(id) = ObjectId::from_hex(target.sha.as_bytes()) else {
+            return false;
+        };
+        self.clear_search();
+        if let Some(i) = self.history.index_of(&id) {
+            self.select(i);
+            self.branches.open = false;
+        } else if target
+            .remote
+            .as_ref()
+            .is_some_and(|r| self.branches.remotes.contains_key(r))
+        {
+            self.branches
+                .preview_targets
+                .retain(|t| t.remote != target.remote || t.name != target.name);
+            self.branches.preview_targets.push(target);
+            self.branches.pending_jump = Some(id);
+            self.branches.preview_requested = true;
+            self.branches.status = "Loading remote history…".into();
+        }
+        true
+    }
+
     pub fn finish_branch_jump(&mut self) {
         if let Some(id) = self.branches.pending_jump.take() {
             if let Some(index) = self.history.index_of(&id) {
                 self.clear_search();
                 self.mode = Mode::Graph;
-                self.focus = Focus::List;
                 self.select(index);
                 self.branches.open = false;
                 self.branches.status.clear();
@@ -1289,36 +1192,8 @@ impl App {
         if n == 0 {
             return;
         }
-        let idx = idx.min(n - 1);
-        if idx != self.selected {
-            self.selected = idx;
-            self.details_scroll = 0;
-        }
+        self.selected = idx.min(n - 1);
         self.ensure_visible();
-        self.needs_redraw = true;
-    }
-
-    fn move_selection(&mut self, delta: isize) {
-        let n = self.graph_len() as isize;
-        if n == 0 {
-            return;
-        }
-        let target = (self.graph_selected() as isize + delta).clamp(0, n - 1);
-        self.select_graph(target as usize);
-    }
-
-    fn scroll_view(&mut self, delta: isize) {
-        let n = self.graph_len();
-        let max_scroll = n.saturating_sub(self.list_rows.max(1));
-        let target = (self.scroll as isize + delta).clamp(0, max_scroll as isize);
-        self.scroll = target as usize;
-        self.needs_redraw = true;
-    }
-
-    fn scroll_details(&mut self, delta: isize) {
-        let max = self.details_lines.saturating_sub(1);
-        let target = (self.details_scroll as isize + delta).clamp(0, max as isize);
-        self.details_scroll = target as usize;
         self.needs_redraw = true;
     }
 
@@ -1330,7 +1205,6 @@ impl App {
             return;
         }
         self.branches.pending_jump = None;
-        self.dragging_splitter = false;
         self.checkout_notice = None;
         let choices = choices
             .into_iter()
@@ -1345,10 +1219,15 @@ impl App {
         self.needs_redraw = true;
     }
 
-    pub fn confirm_graph_checkout(&mut self) {
-        if let Some(id) = self.selected_id() {
-            self.confirm_commit_checkout(id);
+    pub fn accept_checkout(&mut self, index: usize) -> bool {
+        if self.branches.busy || self.pending.busy {
+            return false;
         }
+        let Some(dialog) = self.checkout_confirmation.take() else {
+            return false;
+        };
+        self.checkout_request = dialog.choices.get(index).cloned();
+        self.checkout_request.is_some()
     }
 
     pub fn confirm_commit_checkout(&mut self, id: ObjectId) {
@@ -1392,550 +1271,12 @@ impl App {
         self.refresh_request = Some(self.refresh_request.map_or(mode, |old| old.max(mode)));
         self.needs_redraw = true;
     }
-
-    pub fn handle_key(&mut self, key: KeyEvent) {
-        if key.code == KeyCode::F(5) && !key.alt {
-            self.request_refresh(if key.ctrl {
-                RefreshMode::Full
-            } else {
-                RefreshMode::Smart
-            });
-            return;
-        }
-        self.startup_head_search = None;
-        self.pending.autofocus = false;
-        self.pending.return_to_head = None;
-        if (self.pending.busy || self.pending.request.is_some())
-            && (matches!(key.code, KeyCode::Esc | KeyCode::Char('q'))
-                || (key.ctrl && key.code == KeyCode::Char('c')))
-        {
-            self.pending.status = "Wait for the commit to finish before exiting".into();
-            self.needs_redraw = true;
-            return;
-        }
-        if let Some(dialog) = &mut self.checkout_confirmation {
-            match key.code {
-                KeyCode::Enter if dialog.ready && !key.ctrl && !key.alt => {
-                    self.checkout_request = Some(dialog.chosen().clone());
-                    self.checkout_confirmation = None;
-                }
-                KeyCode::Esc => self.checkout_confirmation = None,
-                KeyCode::Char('c') if key.ctrl => self.checkout_confirmation = None,
-                KeyCode::Up => dialog.move_by(-1),
-                KeyCode::Down => dialog.move_by(1),
-                KeyCode::Home => dialog.selected = 0,
-                KeyCode::End => dialog.selected = dialog.choices.len() - 1,
-                _ => {}
-            }
-            self.needs_redraw = true;
-            return;
-        }
-        if self.settings.open {
-            self.settings.handle_key(key);
-            self.needs_redraw = true;
-            return;
-        }
-        if !self.branches.open && matches!(self.mode, Mode::Graph) && self.search.editing {
-            match key.code {
-                KeyCode::Esc => self.clear_search(),
-                KeyCode::F(5) => {
-                    self.want_refresh = true;
-                    self.pending.want_refresh = true;
-                    self.branches.want_refresh = Some(true);
-                }
-                KeyCode::Char('c') if key.ctrl => self.quit = true,
-                KeyCode::Enter | KeyCode::Tab => {
-                    self.search.editing = false;
-                    self.focus = Focus::List;
-                }
-                KeyCode::Up => self.move_selection(-1),
-                KeyCode::Down => self.move_selection(1),
-                KeyCode::PageUp => self.move_selection(-(self.list_rows.max(1) as isize)),
-                KeyCode::PageDown => self.move_selection(self.list_rows.max(1) as isize),
-                _ => {
-                    let before = self.search.text.value.clone();
-                    self.search.text.edit(key, false);
-                    if self.search.text.value != before {
-                        self.search.changed();
-                        self.scroll = 0;
-                        if !self.search.active() {
-                            self.ensure_visible();
-                        }
-                    }
-                }
-            }
-            self.needs_redraw = true;
-            return;
-        }
-        if !self.branches.busy
-            && self.checkout_request.is_none()
-            && (key.code == KeyCode::F(2)
-                || (!self.branches.open
-                    && !(self.pending.selected && self.focus == Focus::Details)
-                    && !key.ctrl
-                    && key.code == KeyCode::Char('s')))
-        {
-            self.settings.show();
-            self.dragging_splitter = false;
-            self.needs_redraw = true;
-            return;
-        }
-        if key.ctrl && key.code == KeyCode::Char('c') {
-            if self.branches.busy {
-                self.branches.status =
-                    "Checkout is running; wait for completion before quitting".into();
-                self.needs_redraw = true;
-            } else {
-                self.quit = true;
-            }
-            return;
-        }
-        if self.branches.open {
-            if key.code == KeyCode::Enter && !key.ctrl && !key.alt {
-                if let Some(target) = self.branches.chosen().map(|e| e.target.clone()) {
-                    self.confirm_checkout(vec![crate::checkout::Request::Branch(target)]);
-                }
-                return;
-            }
-            self.branches.handle_key(key);
-            if !self.branches.open {
-                self.branches.pending_jump = None;
-            }
-            if let Some(id) = self.branches.jump.take() {
-                self.branches.pending_jump = None;
-                if let Some(index) = self.history.index_of(&id) {
-                    self.mode = Mode::Graph;
-                    self.focus = Focus::List;
-                    self.select(index);
-                    self.branches.open = false;
-                } else if let Some(target) = self.branches.chosen().map(|e| e.target.clone()) {
-                    if target
-                        .remote
-                        .as_ref()
-                        .is_some_and(|name| self.branches.remotes.contains_key(name))
-                    {
-                        self.branches
-                            .preview_targets
-                            .retain(|t| t.remote != target.remote || t.name != target.name);
-                        self.branches.status =
-                            format!("Loading ghost history for {}…", target.label());
-                        self.branches.preview_targets.push(target);
-                        self.branches.pending_jump = Some(id);
-                        self.branches.preview_requested = true;
-                    } else {
-                        self.branches.status = "Remote preview needs a supported API connection; check F2 settings or retry after discovery.".into();
-                    }
-                }
-            }
-            self.needs_redraw = true;
-            return;
-        }
-        if let Mode::Diff(view) = &mut self.mode {
-            view.handle_key(key);
-            let (close, redraw) = (view.close, view.needs_redraw);
-            if close {
-                self.close_diff();
-            }
-            self.needs_redraw |= redraw;
-            return;
-        }
-        if self.pending.selected {
-            if key.ctrl && key.code == KeyCode::Enter {
-                self.request_commit();
-                return;
-            }
-            if key.code == KeyCode::Tab {
-                if key.shift {
-                    match self.focus {
-                        Focus::List => self.focus = Focus::Files,
-                        Focus::Files => {
-                            self.focus = Focus::Details;
-                            self.pending.field = 4;
-                        }
-                        Focus::Details if self.pending.field > 0 => self.pending.field -= 1,
-                        Focus::Details => self.focus = Focus::List,
-                    }
-                    self.needs_redraw = true;
-                } else {
-                    self.cycle_focus();
-                }
-                return;
-            }
-            if key.code == KeyCode::Esc && self.focus != Focus::List {
-                self.focus = Focus::List;
-                self.needs_redraw = true;
-                return;
-            }
-            if self.focus == Focus::Details && key.code != KeyCode::F(5) {
-                if !self.pending.busy {
-                    match self.pending.field {
-                        0 => self.pending.description.edit(key, true),
-                        1 => self.pending.branch.edit(key, false),
-                        2 if matches!(key.code, KeyCode::Enter | KeyCode::Char(' ')) => {
-                            self.request_commit()
-                        }
-                        3 | 4 if matches!(key.code, KeyCode::Enter | KeyCode::Char(' ')) => {
-                            if let Some(cs) = &mut self.details_changes {
-                                cs.set_all_checked(self.pending.field == 3);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                self.needs_redraw = true;
-                return;
-            }
-            if self.focus == Focus::Files && key.code == KeyCode::Char(' ') {
-                if let Some(cs) = &mut self.details_changes
-                    && let Some(row) = cs.tree.visible.get(self.details_cursor.sel)
-                {
-                    cs.toggle_checked(row.node);
-                }
-                self.needs_redraw = true;
-                return;
-            }
-            if key.code == KeyCode::Enter {
-                if self.focus == Focus::List {
-                    self.focus = Focus::Details;
-                    self.pending.field = 0;
-                } else {
-                    let folder = self
-                        .details_changes
-                        .as_mut()
-                        .is_some_and(|cs| self.details_cursor.toggle(&mut cs.tree));
-                    if !folder {
-                        self.open_diff();
-                    }
-                }
-                self.needs_redraw = true;
-                return;
-            }
-        }
-        let page = self.list_rows.saturating_sub(1).max(1) as isize;
-        match (key.code, key.ctrl) {
-            (KeyCode::Char('/'), false) => {
-                self.search.editing = true;
-                self.focus = Focus::List;
-                self.needs_redraw = true;
-            }
-            (KeyCode::Char('b'), false) => {
-                self.branches.show(self.refs.as_ref());
-                self.want_refresh = true;
-                self.needs_redraw = true;
-            }
-            (KeyCode::Char('q'), _) => {
-                if self.branches.busy {
-                    self.branches.open = true;
-                    self.needs_redraw = true;
-                } else {
-                    self.quit = true;
-                }
-            }
-            (KeyCode::Esc, _) => {
-                if self.search.active() {
-                    self.clear_search();
-                } else if self.branches.busy {
-                    self.branches.open = true;
-                    self.needs_redraw = true;
-                } else if self.marks.is_empty() {
-                    self.quit = true;
-                } else {
-                    self.clear_marks();
-                }
-            }
-            (KeyCode::Char(' '), _) => {
-                if let Some(id) = self.selected_id() {
-                    self.toggle_mark(id);
-                }
-            }
-            (KeyCode::Delete, _) => self.clear_marks(),
-            (KeyCode::Char('d'), false) => self.open_diff(),
-            (KeyCode::Enter, false) if self.focus != Focus::Files && !key.alt => {
-                self.confirm_graph_checkout()
-            }
-            (KeyCode::Tab, _) => self.cycle_focus(),
-            (KeyCode::F(5), false) => {
-                self.want_refresh = true;
-                self.pending.want_refresh = true;
-                self.branches.want_refresh = Some(true);
-            }
-            (KeyCode::Char('['), _) => self.resize_panel(-2),
-            (KeyCode::Char(']'), _) => self.resize_panel(2),
-            _ => match self.focus {
-                Focus::List => self.handle_list_key(key, page),
-                Focus::Details => self.handle_details_key(key, page),
-                Focus::Files => self.handle_files_key(key),
-            },
-        }
-    }
-
-    fn handle_files_key(&mut self, key: KeyEvent) {
-        let Some(cs) = self.details_changes.as_mut() else {
-            self.focus = Focus::List;
-            return;
-        };
-        let tree = &mut cs.tree;
-        let cur = &mut self.details_cursor;
-        let page = cur.rows.saturating_sub(1).max(1) as isize;
-        match key.code {
-            KeyCode::Up | KeyCode::Char('k') => {
-                cur.move_by(tree, -1);
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                cur.move_by(tree, 1);
-            }
-            KeyCode::PageUp => {
-                cur.move_by(tree, -page);
-            }
-            KeyCode::PageDown => {
-                cur.move_by(tree, page);
-            }
-            KeyCode::Home | KeyCode::Char('g') => {
-                cur.select(tree, 0);
-            }
-            KeyCode::End | KeyCode::Char('G') => {
-                cur.select(tree, usize::MAX);
-            }
-            KeyCode::Left | KeyCode::Char('h') => cur.left(tree),
-            KeyCode::Right | KeyCode::Char('l') => {
-                cur.right(tree);
-            }
-            KeyCode::Char('e') => cur.set_all_expanded(tree, true),
-            KeyCode::Char('c') => cur.set_all_expanded(tree, false),
-            KeyCode::Enter => {
-                // Folder: fold; file: open the full diff at this file.
-                if !cur.toggle(tree)
-                    && let Some(id) = self.selected_id()
-                {
-                    self.open_parent_diff(id);
-                }
-            }
-            _ => {}
-        }
-        self.needs_redraw = true;
-    }
-
-    fn handle_list_key(&mut self, key: KeyEvent, page: isize) {
-        match key.code {
-            KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
-            KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
-            KeyCode::PageUp => self.move_selection(-page),
-            KeyCode::PageDown => self.move_selection(page),
-            KeyCode::Home | KeyCode::Char('g') => self.select_graph(0),
-            KeyCode::End | KeyCode::Char('G') => self.select_graph(usize::MAX),
-            KeyCode::Char('H') => {
-                if let Some(h) = self.head_id()
-                    && let Some(i) = self.history.index_of(&h)
-                {
-                    if self.search.active()
-                        && !self
-                            .search
-                            .result
-                            .as_ref()
-                            .is_some_and(|r| r.positions.get(i).is_some_and(|&p| p != usize::MAX))
-                    {
-                        self.clear_search();
-                    }
-                    self.select(i);
-                }
-            }
-            KeyCode::Right | KeyCode::Char('l') => {
-                self.focus = Focus::Details;
-                self.needs_redraw = true;
-            }
-            _ => {}
-        }
-    }
-
-    fn handle_details_key(&mut self, key: KeyEvent, page: isize) {
-        match key.code {
-            KeyCode::Up | KeyCode::Char('k') => self.scroll_details(-1),
-            KeyCode::Down | KeyCode::Char('j') => self.scroll_details(1),
-            KeyCode::PageUp => self.scroll_details(-page),
-            KeyCode::PageDown => self.scroll_details(page),
-            KeyCode::Home | KeyCode::Char('g') => self.scroll_details(isize::MIN / 2),
-            KeyCode::End | KeyCode::Char('G') => self.scroll_details(isize::MAX / 2),
-            KeyCode::Left | KeyCode::Char('h') => {
-                self.focus = Focus::List;
-                self.needs_redraw = true;
-            }
-            _ => {}
-        }
-    }
-
-    pub fn resize_panel(&mut self, delta: i32) {
-        let w = (self.right_width as i32 + delta).max(0) as u16;
-        self.right_width = w;
-        self.needs_redraw = true;
-    }
-
-    pub fn handle_mouse(&mut self, m: MouseEvent, areas: &Areas, screen_w: u16, screen_h: u16) {
-        if !matches!(m.kind, MouseKind::Move | MouseKind::Up(_)) {
-            self.startup_head_search = None;
-            self.pending.autofocus = false;
-            self.pending.return_to_head = None;
-        }
-        if self.checkout_confirmation.is_some() {
-            return;
-        }
-        if self.settings.open {
-            crate::ui::settings::handle_mouse(&mut self.settings, m, screen_w, screen_h);
-            self.needs_redraw = true;
-            return;
-        }
-        if self.branches.open {
-            match m.kind {
-                MouseKind::Wheel(delta) => self.branches.move_by(-(delta as isize) * 3),
-                MouseKind::Down(Button::Left)
-                    if m.y >= 2 && (m.y as usize) < self.branches.rows + 2 =>
-                {
-                    self.branches
-                        .select(self.branches.scroll + m.y as usize - 2);
-                }
-                _ => {}
-            }
-            self.needs_redraw = true;
-            return;
-        }
-        if let Mode::Diff(view) = &mut self.mode {
-            let da = crate::ui::diff::compute_areas(screen_w, screen_h, view.sidebar_width);
-            view.handle_mouse(m, &da);
-            self.needs_redraw |= view.needs_redraw;
-            return;
-        }
-        if matches!(m.kind, MouseKind::Down(Button::Left))
-            && (self.search.editing || self.search.active())
-        {
-            self.search.editing = areas.header.contains(m.x, m.y);
-            self.needs_redraw = true;
-        }
-        if self.pending.selected
-            && areas.details.contains(m.x, m.y)
-            && matches!(
-                m.kind,
-                MouseKind::Down(Button::Left) | MouseKind::DoubleClick(Button::Left)
-            )
-        {
-            let a = self.pending.areas;
-            if a.description.contains(m.x, m.y) {
-                self.focus = Focus::Details;
-                self.pending.field = 0;
-                self.pending.description.cursor = self.pending.description.value.len();
-            } else if a.branch.contains(m.x, m.y) {
-                self.focus = Focus::Details;
-                self.pending.field = 1;
-                self.pending.branch.cursor = self.pending.branch.value.len();
-            } else if a.commit.contains(m.x, m.y) {
-                self.request_commit();
-            } else if a.check_all.contains(m.x, m.y) || a.uncheck_all.contains(m.x, m.y) {
-                if let Some(cs) = &mut self.details_changes {
-                    cs.set_all_checked(a.check_all.contains(m.x, m.y));
-                }
-            } else if self.files_area.contains(m.x, m.y) {
-                self.focus = Focus::Files;
-                let row = self.details_cursor.scroll + (m.y - self.files_area.y) as usize;
-                if let Some(cs) = &mut self.details_changes
-                    && let Some(visible) = cs.tree.visible.get(row).copied()
-                {
-                    self.details_cursor.select(&cs.tree, row);
-                    let checkbox_x = self.files_area.x
-                        + 1
-                        + (visible.depth * 2).min(self.files_area.w.saturating_sub(10));
-                    if m.x >= checkbox_x && m.x < checkbox_x + 3 {
-                        cs.toggle_checked(visible.node);
-                    } else if cs.tree.nodes[visible.node].is_folder() {
-                        self.details_cursor.toggle(&mut cs.tree);
-                    } else if matches!(m.kind, MouseKind::DoubleClick(_)) {
-                        self.open_diff();
-                    }
-                }
-            }
-            self.needs_redraw = true;
-            return;
-        }
-        match m.kind {
-            MouseKind::Down(Button::Left) | MouseKind::DoubleClick(Button::Left) => {
-                if areas.splitter.contains(m.x, m.y) {
-                    self.dragging_splitter = true;
-                } else if areas.list.contains(m.x, m.y) {
-                    self.focus = Focus::List;
-                    let idx = self.scroll + (m.y - areas.list.y) as usize;
-                    if idx < self.graph_len() {
-                        self.select_graph(idx);
-                        if self.pending.selected {
-                            self.sync_details_changes();
-                            if matches!(m.kind, MouseKind::DoubleClick(_)) {
-                                self.open_diff();
-                            }
-                            self.needs_redraw = true;
-                            return;
-                        }
-                        let id = self.history.commits[self.selected].id;
-                        if m.ctrl {
-                            // Ctrl+click marks the commit for diffing.
-                            self.toggle_mark(id);
-                        } else if matches!(m.kind, MouseKind::DoubleClick(_)) {
-                            self.sync_details_changes();
-                            self.open_parent_diff(id);
-                        }
-                    }
-                    self.needs_redraw = true;
-                } else if self.files_area.contains(m.x, m.y) {
-                    self.focus = Focus::Files;
-                    let row = self.details_cursor.scroll + (m.y - self.files_area.y) as usize;
-                    if let Some(cs) = self.details_changes.as_mut()
-                        && row < cs.tree.visible.len()
-                    {
-                        let cur = &mut self.details_cursor;
-                        let file = cur.select(&cs.tree, row);
-                        let folded = cur.toggle(&mut cs.tree);
-                        if !folded
-                            && file.is_some()
-                            && matches!(m.kind, MouseKind::DoubleClick(_))
-                            && let Some(id) = self.selected_id()
-                        {
-                            self.open_parent_diff(id);
-                        }
-                    }
-                    self.needs_redraw = true;
-                } else if areas.details.contains(m.x, m.y) {
-                    self.focus = Focus::Details;
-                    self.needs_redraw = true;
-                }
-            }
-            MouseKind::Drag(Button::Left) => {
-                if self.dragging_splitter {
-                    let new_w = screen_w.saturating_sub(m.x).saturating_sub(1);
-                    if new_w != self.right_width {
-                        self.right_width = new_w;
-                        self.needs_redraw = true;
-                    }
-                }
-            }
-            MouseKind::Up(Button::Left) => self.dragging_splitter = false,
-            MouseKind::Wheel(delta) => {
-                let lines = -(delta as isize) * 3;
-                if self.files_area.contains(m.x, m.y) {
-                    if let Some(cs) = self.details_changes.as_ref() {
-                        self.details_cursor.scroll_view(&cs.tree, lines);
-                        self.needs_redraw = true;
-                    }
-                } else if areas.details.contains(m.x, m.y) {
-                    self.scroll_details(lines);
-                } else {
-                    self.scroll_view(lines);
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::CommitRec;
-    use crate::term::Rect;
 
     fn history(n: usize) -> History {
         let mut h = History::default();
@@ -1969,25 +1310,6 @@ mod tests {
         app.set_cached(history(n), true);
         app.list_rows = 10;
         app
-    }
-
-    fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent {
-            code,
-            ctrl: false,
-            shift: false,
-            alt: false,
-        }
-    }
-
-    fn areas() -> Areas {
-        Areas {
-            header: Rect::new(0, 0, 100, 1),
-            list: Rect::new(0, 1, 60, 10),
-            splitter: Rect::new(60, 1, 1, 10),
-            details: Rect::new(61, 1, 39, 10),
-            status: Rect::new(0, 11, 100, 1),
-        }
     }
 
     fn dirty_snapshot(head: ObjectId) -> crate::pending::Snapshot {
@@ -2053,18 +1375,19 @@ mod tests {
         assert_eq!(app.history_index(20), None);
         assert_eq!(app.history_index(21), Some(20));
         assert!(app.scroll <= 20 && 20 < app.scroll + app.list_rows);
-        app.handle_key(key(KeyCode::Down));
+        app.select_graph(app.graph_selected() + 1);
         assert_eq!(app.selected_id(), Some(head));
-        app.handle_key(key(KeyCode::Up));
+        app.select_graph(app.graph_selected() - 1);
         assert!(app.pending.selected);
-        app.handle_key(key(KeyCode::Char('H')));
+        app.select(app.history.index_of(&head).unwrap());
         assert_eq!(app.selected_id(), Some(head));
-        app.handle_key(key(KeyCode::End));
+        app.select_graph(app.graph_len() - 1);
         assert_eq!(app.selected, 79);
         let mut early = App::new();
         early.pending.autofocus = true;
         early.set_cached(history(80), true);
-        early.handle_key(key(KeyCode::Down));
+        early.begin_navigation();
+        early.select_graph(1);
         early.install_pending(Ok(dirty_snapshot(head)));
         assert!(!early.pending.selected);
         assert_eq!(early.selected, 1);
@@ -2078,15 +1401,15 @@ mod tests {
             ..Default::default()
         });
         app.install_pending(Ok(dirty_snapshot(head)));
-        app.pending.description.value = "Keep this draft".into();
-        app.search.text.value = "unrelated filter".into();
+        app.pending.description = "Keep this draft".into();
+        app.search.text = "unrelated filter".into();
         app.search.changed();
         app.branches.open = true;
         app.go_to_head();
         assert!(app.pending.selected);
         assert_eq!(app.graph_selected(), app.pending.row());
         assert!(!app.search.active() && !app.branches.open);
-        assert_eq!(app.pending.description.value, "Keep this draft");
+        assert_eq!(app.pending.description, "Keep this draft");
         app.install_pending(Ok(crate::pending::Snapshot {
             head: Some(head),
             ..Default::default()
@@ -2133,7 +1456,7 @@ mod tests {
     #[test]
     fn navigation_cancels_explicit_head_waiting_for_later_history() {
         let head = history(100).commits[70].id;
-        for keyboard in [false, true] {
+        for row in [1, 3] {
             let mut app = App::new();
             app.set_refs(RefSnapshot {
                 head_id: Some(head),
@@ -2145,13 +1468,8 @@ mod tests {
             app.push_batch(first);
             app.go_to_head();
             assert!(app.startup_head_search.is_some());
-            if keyboard {
-                app.handle_key(key(KeyCode::Down));
-            } else {
-                // The desktop's actual Select action cancels deferred focus first.
-                app.begin_navigation();
-                app.select_graph(3);
-            }
+            app.begin_navigation();
+            app.select_graph(row);
             let selected = app.selected_id();
             assert!(app.startup_head_search.is_none() && !app.pending.autofocus);
             let mut tail = history(100);
@@ -2208,7 +1526,7 @@ mod tests {
     fn provider_badges_refresh_active_search_without_changing_git_refs() {
         let mut app = app_with(2);
         let id = app.history.commits[0].id;
-        app.search.text.value = "MR !42".into();
+        app.search.text = "MR !42".into();
         app.search.changed();
         let old = app.search_request().unwrap();
         let labels = HashMap::from([(id, vec!["MR !42".into()])]);
@@ -2235,18 +1553,8 @@ mod tests {
         });
         app.pending.autofocus = true;
         app.install_pending(Ok(dirty_snapshot(head)));
-        app.handle_mouse(
-            MouseEvent {
-                kind: MouseKind::Wheel(-10),
-                x: 5,
-                y: 3,
-                ctrl: false,
-                shift: false,
-            },
-            &areas(),
-            100,
-            12,
-        );
+        app.begin_navigation();
+        app.scroll = 30;
         let scroll = app.scroll;
         assert!(scroll > app.pending.row());
         let mut changed = dirty_snapshot(head);
@@ -2255,7 +1563,7 @@ mod tests {
         assert_eq!(app.scroll, scroll);
     }
     #[test]
-    fn pending_composer_keeps_text_checks_and_diff_selection_without_global_shortcuts() {
+    fn pending_composer_preserves_draft_and_checks_across_diff_and_selection_changes() {
         let mut app = app_with(4);
         let head = app.history.commits[1].id;
         app.set_refs(RefSnapshot {
@@ -2265,32 +1573,22 @@ mod tests {
         app.pending.autofocus = true;
         app.install_pending(Ok(dirty_snapshot(head)));
         app.sync_details_changes();
-        app.handle_key(key(KeyCode::Tab));
-        for ch in "Describe b s q é".chars() {
-            app.handle_key(key(KeyCode::Char(ch)));
-        }
-        app.handle_key(key(KeyCode::Enter));
-        app.handle_key(key(KeyCode::Char('x')));
-        assert_eq!(app.pending.description.value, "Describe b s q é\nx");
-        assert!(!app.settings.open && !app.branches.open && !app.quit);
-        app.handle_key(key(KeyCode::Tab));
-        for ch in "feature/commit".chars() {
-            app.handle_key(key(KeyCode::Char(ch)));
-        }
-        app.focus = Focus::Files;
-        app.details_cursor.sel = 0;
-        app.handle_key(key(KeyCode::Char(' ')));
+        app.pending.description = "Describe b s q é\nx".into();
+        app.pending.branch = "feature/commit".into();
+        let changes = app.details_changes.as_mut().unwrap();
+        changes.toggle_checked(changes.tree.visible[0].node);
         assert_eq!(app.details_changes.as_ref().unwrap().checked_count(), 1);
-        assert!(app.marks.is_empty());
-        app.handle_key(key(KeyCode::Char('d')));
+        app.open_diff();
         assert!(matches!(app.mode, Mode::Diff(_)));
         if let Mode::Diff(view) = &mut app.mode {
             assert!(view.changes.files.iter().all(|f| f.worktree));
             view.cursor.select(&view.changes.tree, 0);
-            view.handle_key(key(KeyCode::Char(' ')));
+            view.changes
+                .toggle_checked(view.cursor.node(&view.changes.tree).unwrap());
             assert_eq!(view.changes.checked_count(), 3);
         }
-        app.handle_key(key(KeyCode::Esc));
+        app.park_diff();
+        app.sync_details_changes();
         assert!(app.pending.selected);
         assert_eq!(app.details_changes.as_ref().unwrap().checked_count(), 3);
         app.details_changes
@@ -2305,44 +1603,11 @@ mod tests {
         app.select_graph(app.pending.row());
         app.sync_details_changes();
         assert_eq!(app.details_changes.as_ref().unwrap().checked_count(), 2);
-        let mut screen = crate::term::Screen::new(120, 34);
-        let areas = crate::ui::compute_areas(120, 34, 45);
-        crate::ui::draw(&mut app, &mut screen, &areas, 0);
-        let text: String = screen.test_cells().iter().map(|c| c.ch).collect();
-        for required in [
-            "Commit changes",
-            "Description",
-            "New branch",
-            "Modified files (2/3)",
-            "Check all",
-            "Uncheck all",
-            "[-]",
-            "[ ]",
-        ] {
-            assert!(text.contains(required), "Missing {required}");
-        }
-        let mut submit = key(KeyCode::Enter);
-        submit.ctrl = true;
-        app.handle_key(submit);
+        app.request_commit();
         let request = app.pending.request.as_ref().unwrap();
         assert_eq!(request.files.len(), 2);
         assert_eq!(request.new_branch, "feature/commit");
         assert_eq!(request.description, "Describe b s q é\nx");
-        app.pending.request = None;
-        let button = app.pending.areas.commit;
-        app.handle_mouse(
-            MouseEvent {
-                kind: MouseKind::Down(Button::Left),
-                x: button.x + 1,
-                y: button.y,
-                ctrl: false,
-                shift: false,
-            },
-            &areas,
-            120,
-            34,
-        );
-        assert_eq!(app.pending.request.as_ref().unwrap().files.len(), 2);
     }
     #[test]
     fn removing_pending_node_selects_new_head_when_its_walk_arrives() {
@@ -2421,21 +1686,13 @@ mod tests {
     }
 
     #[test]
-    fn startup_focus_respects_early_input_but_ignores_mouse_motion() {
+    fn startup_focus_respects_early_navigation() {
         let head = history(100).commits[70].id;
-        for action in 0..3 {
+        for navigate in [true, false] {
             let mut app = app_with(100);
-            let mouse = |kind| MouseEvent {
-                kind,
-                x: 5,
-                y: 3,
-                ctrl: false,
-                shift: false,
-            };
-            match action {
-                0 => app.handle_key(key(KeyCode::Down)),
-                1 => app.handle_mouse(mouse(MouseKind::Down(Button::Left)), &areas(), 100, 12),
-                _ => app.handle_mouse(mouse(MouseKind::Move), &areas(), 100, 12),
+            if navigate {
+                app.begin_navigation();
+                app.select_graph(1);
             }
             let selected = app.selected_id();
             app.set_refs(RefSnapshot {
@@ -2444,7 +1701,7 @@ mod tests {
             });
             assert_eq!(
                 app.selected_id(),
-                if action == 2 { Some(head) } else { selected }
+                if navigate { selected } else { Some(head) }
             );
         }
     }
@@ -2475,32 +1732,6 @@ mod tests {
         app.branches.show(app.refs.as_ref());
         assert_eq!(app.branches.entries.len(), 1);
         app.branches.open = false;
-        app.select(1);
-        for width in [20, 50, 120] {
-            let mut screen = crate::term::Screen::new(width, 3);
-            crate::ui::list::draw(&mut app, &mut screen, Rect::new(0, 0, width, 3), 0);
-            let row = &screen.test_cells()[..width as usize];
-            let text: String = row.iter().map(|cell| cell.ch).collect();
-            assert!(!text.contains("HEAD"));
-            let highlighted: Vec<_> = row
-                .iter()
-                .filter(|cell| {
-                    cell.style.bg == crate::ui::theme::FG_HEAD && !cell.ch.is_whitespace()
-                })
-                .collect();
-            assert!(
-                !highlighted.is_empty(),
-                "Missing checkout badge at width {width}: {text}"
-            );
-            for cell in highlighted {
-                assert_ne!(cell.style.attrs & crate::term::screen::BOLD, 0);
-            }
-            let other_row: String = screen.test_cells()[width as usize..width as usize * 2]
-                .iter()
-                .map(|cell| cell.ch)
-                .collect();
-            assert!(!other_row.contains("HEAD"));
-        }
         let detached = RefSnapshot {
             head_id: Some(last),
             refs: vec![RefEntry {
@@ -2515,14 +1746,6 @@ mod tests {
         assert!(!app.labels.contains_key(&first));
         assert_eq!(app.labels[&last].len(), 1);
         assert_eq!(app.labels[&last][0].name, "HEAD");
-        app.select(2);
-        let mut screen = crate::term::Screen::new(80, 3);
-        crate::ui::list::draw(&mut app, &mut screen, Rect::new(0, 0, 80, 3), 0);
-        let text: String = screen.test_cells()[160..240]
-            .iter()
-            .map(|cell| cell.ch)
-            .collect();
-        assert_eq!(text.matches("HEAD").count(), 1);
         app.set_refs(RefSnapshot {
             head_id: Some(last),
             head_branch: Some("topic".into()),
@@ -2688,26 +1911,14 @@ mod tests {
         .unwrap();
         let mut app = App::new();
         app.set_cached(history, true);
-        let head = app.history.index_of(&refs.head_id.unwrap()).unwrap();
-        let now = crate::ui::time::now_unix();
         let mut samples = Vec::new();
         for n in 0..16 {
             let snapshot = refs.clone();
             let start = std::time::Instant::now();
             app.set_refs(snapshot);
             let labels_ms = start.elapsed().as_secs_f64() * 1000.0;
-            let mut screen = crate::term::Screen::new(120, 40);
-            let area = Rect::new(0, 0, 120, 38);
-            let start = std::time::Instant::now();
-            for step in 0..200 {
-                app.select((head + step % 40).min(app.history.len() - 1));
-                screen.clear();
-                crate::ui::list::draw(&mut app, &mut screen, area, now);
-                std::hint::black_box(screen.test_cells());
-            }
-            let draw_ms = start.elapsed().as_secs_f64() * 1000.0 / 200.0;
             if n > 0 {
-                samples.push(serde_json::json!({"sample":n-1,"installLabelsMs":labels_ms,"selectDrawMs":draw_ms}));
+                samples.push(serde_json::json!({"sample":n-1,"installLabelsMs":labels_ms}));
             }
         }
         println!(
@@ -2718,31 +1929,17 @@ mod tests {
     }
 
     #[test]
-    fn graph_f5_refreshes_local_and_remote_refs_in_each_panel() {
-        for focus in [Focus::List, Focus::Details, Focus::Files] {
-            let mut app = app_with(3);
-            app.focus = focus;
-            app.handle_key(key(KeyCode::Char('r')));
-            assert!(!app.want_refresh);
-            assert_eq!(app.branches.want_refresh, None);
-            app.focus = focus;
-            app.handle_key(key(KeyCode::F(5)));
-            assert_eq!(app.refresh_request, Some(RefreshMode::Smart));
-            assert!(!app.want_refresh);
-            assert_eq!(app.branches.want_refresh, None);
-            let mut force = key(KeyCode::F(5));
-            force.ctrl = true;
-            app.handle_key(force);
-            assert_eq!(app.refresh_request, Some(RefreshMode::Full));
-        }
+    fn full_refresh_takes_priority_over_pending_smart_refreshes() {
         let mut app = app_with(3);
-        app.branches.show(None);
-        app.handle_key(key(KeyCode::F(5)));
+        app.request_refresh(RefreshMode::Smart);
         assert_eq!(app.refresh_request, Some(RefreshMode::Smart));
+        app.request_refresh(RefreshMode::Full);
+        app.request_refresh(RefreshMode::Smart);
+        assert_eq!(app.refresh_request, Some(RefreshMode::Full));
     }
 
     #[test]
-    fn graph_checkout_is_modal_frozen_and_requires_a_visible_confirmation() {
+    fn graph_checkout_freezes_choices_and_requires_explicit_confirmation() {
         use crate::checkout::Request;
         let mut app = app_with(3);
         let id = app.selected_id().unwrap();
@@ -2769,62 +1966,27 @@ mod tests {
             ..Default::default()
         };
         app.set_refs(refs);
-        app.toggle_mark(id);
-        app.handle_key(key(KeyCode::Enter));
+        app.confirm_commit_checkout(id);
         assert!(app.checkout_request.is_none());
         let dialog = app.checkout_confirmation.as_ref().unwrap();
         assert_eq!(dialog.choices.len(), 2);
         assert!(
-            matches!(dialog.chosen(),Request::Branch(t) if t.name == "main" && t.remote.is_none())
+            matches!(&dialog.choices[0],Request::Branch(t) if t.name == "main" && t.remote.is_none())
         );
-        // Buffered input cannot confirm before the dialog is visible.
-        app.handle_key(key(KeyCode::Enter));
+        app.pending.busy = true;
+        assert!(!app.accept_checkout(1));
         assert!(app.checkout_request.is_none());
-        for code in [
-            KeyCode::Char('b'),
-            KeyCode::Char('s'),
-            KeyCode::Char('d'),
-            KeyCode::Char('q'),
-            KeyCode::F(5),
-            KeyCode::Delete,
-        ] {
-            app.handle_key(key(code));
-        }
-        assert!(!app.branches.open && !app.settings.open && !app.quit);
-        assert!(!app.want_refresh && app.branches.want_refresh.is_none());
-        assert_eq!(app.marks, vec![id]);
-        app.handle_mouse(
-            MouseEvent {
-                kind: MouseKind::Down(Button::Left),
-                x: 5,
-                y: 3,
-                ctrl: false,
-                shift: false,
-            },
-            &areas(),
-            100,
-            12,
-        );
-        assert_eq!(app.selected, 0);
-        app.handle_key(key(KeyCode::Esc));
-        assert!(app.checkout_confirmation.is_none() && app.checkout_request.is_none());
-        assert_eq!(app.marks, vec![id]);
-        app.handle_key(key(KeyCode::Enter));
-        app.handle_key(key(KeyCode::Down));
-        crate::ui::checkout::draw(
-            app.checkout_confirmation.as_mut().unwrap(),
-            &mut crate::term::Screen::new(120, 30),
-        );
+        app.pending.busy = false;
         // Refreshes or selection changes cannot retarget the pending checkout.
         app.set_refs(RefSnapshot::default());
         app.select(2);
-        app.handle_key(key(KeyCode::Enter));
+        assert!(app.accept_checkout(1));
         let expected_sha = id.to_string();
         assert!(
             matches!(&app.checkout_request,Some(Request::Branch(t)) if t.name == "other" && t.sha == expected_sha)
         );
         assert!(app.checkout_confirmation.is_none());
-        app.handle_key(key(KeyCode::Enter));
+        app.confirm_commit_checkout(id);
         assert!(app.checkout_confirmation.is_none()); // already queued
     }
 
@@ -2874,17 +2036,14 @@ mod tests {
         };
         app.set_refs(refs);
         app.branches.show(app.refs.as_ref());
-        app.handle_key(key(KeyCode::Enter));
+        let target = app.branches.chosen().unwrap().target.clone();
+        app.confirm_checkout(vec![Request::Branch(target.clone())]);
         assert!(app.checkout_request.is_none());
         assert_eq!(app.checkout_confirmation.as_ref().unwrap().choices.len(), 1);
-        app.handle_key(key(KeyCode::Esc));
+        app.checkout_confirmation = None;
         assert!(app.branches.open && app.checkout_request.is_none());
-        app.handle_key(key(KeyCode::Enter));
-        crate::ui::checkout::draw(
-            app.checkout_confirmation.as_mut().unwrap(),
-            &mut crate::term::Screen::new(120, 30),
-        );
-        app.handle_key(key(KeyCode::Enter));
+        app.confirm_checkout(vec![Request::Branch(target)]);
+        assert!(app.accept_checkout(0));
         assert!(matches!(&app.checkout_request,Some(Request::Branch(t)) if t.name == "topic"));
     }
 
@@ -2941,9 +2100,7 @@ mod tests {
         let dialog = app.checkout_confirmation.as_mut().unwrap();
         assert_eq!(dialog.choices.len(), 2);
         assert!(matches!(&dialog.choices[0], Request::DetachedBranch(t) if t.sha == sha));
-        dialog.selected = 1;
-        dialog.ready = true;
-        app.handle_key(key(KeyCode::Enter));
+        assert!(app.accept_checkout(1));
         assert!(matches!(app.checkout_request.as_ref().unwrap(),
             Request::FetchBranch(t) if t.name == "topic/nested"
                 && t.remote.as_deref() == Some("origin")
@@ -2979,30 +2136,20 @@ mod tests {
     }
 
     #[test]
-    fn graph_commit_confirmation_captures_remote_and_blocks_unreadable_confirmation() {
+    fn graph_commit_confirmation_captures_remote() {
         use crate::checkout::Request;
         let mut app = app_with(3);
-        app.focus = Focus::Details;
         let id = app.selected_id().unwrap();
         let remote =
             crate::remote::Remote::parse("origin", "https://github.com/git/git", None).unwrap();
         app.ghost_sources.insert(id, remote.clone());
-        app.handle_key(key(KeyCode::Enter));
+        app.confirm_commit_checkout(id);
         assert!(
-            matches!(app.checkout_confirmation.as_ref().unwrap().chosen(),Request::Commit {id:target,remote:Some(r)} if *target == id && r == &remote)
+            matches!(&app.checkout_confirmation.as_ref().unwrap().choices[0],Request::Commit {id:target,remote:Some(r)} if *target == id && r == &remote)
         );
-        crate::ui::checkout::draw(
-            app.checkout_confirmation.as_mut().unwrap(),
-            &mut crate::term::Screen::new(30, 6),
-        );
-        app.handle_key(key(KeyCode::Enter));
         assert!(app.checkout_request.is_none());
-        crate::ui::checkout::draw(
-            app.checkout_confirmation.as_mut().unwrap(),
-            &mut crate::term::Screen::new(120, 30),
-        );
         app.ghost_sources.clear();
-        app.handle_key(key(KeyCode::Enter));
+        assert!(app.accept_checkout(0));
         assert_eq!(
             app.checkout_request,
             Some(Request::Commit {
@@ -3013,63 +2160,14 @@ mod tests {
     }
 
     #[test]
-    fn keyboard_navigation_keeps_selection_visible() {
+    fn graph_navigation_keeps_selection_visible() {
         let mut app = app_with(50);
-        app.handle_key(key(KeyCode::Down));
-        assert_eq!(app.selected, 1);
-        app.handle_key(key(KeyCode::PageDown));
-        assert_eq!(app.selected, 10);
+        app.select_graph(10);
         assert_eq!(app.scroll, 1);
-        app.handle_key(key(KeyCode::End));
-        assert_eq!(app.selected, 49);
+        app.select_graph(49);
         assert_eq!(app.scroll, 40);
-        app.handle_key(key(KeyCode::Home));
+        app.select_graph(0);
         assert_eq!((app.selected, app.scroll), (0, 0));
-        app.handle_key(key(KeyCode::Char('q')));
-        assert!(app.quit);
-    }
-
-    #[test]
-    fn mouse_click_selects_and_wheel_scrolls() {
-        let mut app = app_with(50);
-        let a = areas();
-        let click = |x, y, kind| MouseEvent {
-            kind,
-            x,
-            y,
-            ctrl: false,
-            shift: false,
-        };
-        app.handle_mouse(click(10, 4, MouseKind::Down(Button::Left)), &a, 100, 12);
-        assert_eq!(app.selected, 3);
-        app.handle_mouse(click(10, 4, MouseKind::Wheel(-1)), &a, 100, 12);
-        assert_eq!(app.scroll, 3);
-        app.handle_mouse(click(10, 4, MouseKind::Down(Button::Left)), &a, 100, 12);
-        assert_eq!(app.selected, 6);
-        // Wheel over the details panel scrolls the panel, not the list.
-        app.details_lines = 40;
-        app.handle_mouse(click(70, 4, MouseKind::Wheel(-1)), &a, 100, 12);
-        assert_eq!(app.scroll, 3);
-        assert_eq!(app.details_scroll, 3);
-    }
-
-    #[test]
-    fn splitter_drag_resizes_panel() {
-        let mut app = app_with(5);
-        let a = areas();
-        let ev = |x, kind| MouseEvent {
-            kind,
-            x,
-            y: 5,
-            ctrl: false,
-            shift: false,
-        };
-        app.handle_mouse(ev(60, MouseKind::Down(Button::Left)), &a, 100, 12);
-        assert!(app.dragging_splitter);
-        app.handle_mouse(ev(50, MouseKind::Drag(Button::Left)), &a, 100, 12);
-        assert_eq!(app.right_width, 49);
-        app.handle_mouse(ev(50, MouseKind::Up(Button::Left)), &a, 100, 12);
-        assert!(!app.dragging_splitter);
     }
 
     #[test]
@@ -3082,14 +2180,14 @@ mod tests {
         assert!(matches!(app.mode, Mode::Graph));
         app.open_selected_diff(&ids[1..2]);
         assert!(matches!(&app.mode,Mode::Diff(v) if v.changes.new==ids[1]));
-        app.close_diff();
+        app.park_diff();
         app.history.commits[0].commit_time = 20;
         app.history.commits[2].commit_time = 10;
         app.open_selected_diff(&[ids[0], ids[2]]);
         assert!(
             matches!(&app.mode,Mode::Diff(v) if v.changes.old==Some(ids[2]) && v.changes.new==ids[0])
         );
-        app.close_diff();
+        app.park_diff();
         app.history.commits[2].commit_time = 20;
         app.open_selected_diff(&[ids[0], ids[2]]);
         assert!(
@@ -3112,7 +2210,7 @@ mod tests {
         assert_eq!(app.details_changes.as_ref().unwrap().key, key);
         app.open_diff();
         assert!(matches!(&app.mode, Mode::Diff(v) if v.changes.key == key));
-        app.close_diff();
+        app.park_diff();
         app.set_details_selection(&ids[..3]);
         app.sync_details_changes();
         assert!(app.details_changes.is_none());
@@ -3123,88 +2221,10 @@ mod tests {
     }
 
     #[test]
-    fn marks_and_diff_mode() {
+    fn open_diff_uses_the_selected_commit() {
         let mut app = app_with(10);
-        // No marks: `d` diffs the selected commit against its parent.
-        app.handle_key(key(KeyCode::Char('d')));
-        match &app.mode {
-            Mode::Diff(v) => {
-                assert_eq!(v.changes.new, app.history.commits[0].id);
-                assert_eq!(v.changes.old, None, "test history has no parents");
-            }
-            Mode::Graph => panic!("expected a parent diff"),
-        }
-        app.handle_key(key(KeyCode::Esc));
-        assert!(matches!(app.mode, Mode::Graph));
-
-        app.handle_key(key(KeyCode::Char(' ')));
-        assert_eq!(app.marks.len(), 1);
-        // One mark: `d` diffs the marked commit, even if the selection moved.
-        app.handle_key(key(KeyCode::Down));
-        app.handle_key(key(KeyCode::Char('d')));
-        match &app.mode {
-            Mode::Diff(v) => assert_eq!(v.changes.new, app.history.commits[0].id),
-            Mode::Graph => panic!("expected a parent diff"),
-        }
-        app.handle_key(key(KeyCode::Esc));
-        app.handle_key(key(KeyCode::Down));
-        // Ctrl+click marks the clicked row.
-        let a = areas();
-        app.handle_mouse(
-            MouseEvent {
-                kind: MouseKind::Down(Button::Left),
-                x: 5,
-                y: a.list.y + 4,
-                ctrl: true,
-                shift: false,
-            },
-            &a,
-            100,
-            12,
-        );
-        assert_eq!(app.selected, 4);
-        assert_eq!(app.marks.len(), 2);
-        assert!(app.is_marked(&app.history.commits[0].id));
-        assert!(app.is_marked(&app.history.commits[4].id));
-        // A third mark replaces the oldest.
-        app.handle_key(key(KeyCode::Down));
-        app.handle_key(key(KeyCode::Char(' ')));
-        assert_eq!(app.marks.len(), 2);
-        assert!(!app.is_marked(&app.history.commits[0].id));
-        // Space on a marked commit unmarks it.
-        app.handle_key(key(KeyCode::Char(' ')));
-        assert_eq!(app.marks.len(), 1);
-        app.handle_key(key(KeyCode::Char(' ')));
-
-        app.handle_key(key(KeyCode::Char('d')));
-        assert!(matches!(app.mode, Mode::Diff(_)));
-        // Keys go to the diff view now; Esc returns to the graph without quitting.
-        app.handle_key(key(KeyCode::Esc));
-        assert!(matches!(app.mode, Mode::Graph));
-        assert!(!app.quit);
-        // Esc with marks clears them; a second Esc quits.
-        app.handle_key(key(KeyCode::Esc));
-        assert!(app.marks.is_empty() && !app.quit);
-        app.handle_key(key(KeyCode::Esc));
-        assert!(app.quit);
-    }
-
-    #[test]
-    fn double_click_opens_parent_diff_of_that_row() {
-        let mut app = app_with(10);
-        let a = areas();
-        app.handle_mouse(
-            MouseEvent {
-                kind: MouseKind::DoubleClick(Button::Left),
-                x: 5,
-                y: a.list.y + 6,
-                ctrl: false,
-                shift: false,
-            },
-            &a,
-            100,
-            12,
-        );
+        app.select_graph(6);
+        app.open_diff();
         assert_eq!(app.selected, 6);
         match &app.mode {
             Mode::Diff(v) => assert_eq!(v.changes.new, app.history.commits[6].id),
@@ -3219,7 +2239,7 @@ mod tests {
         app.select(1);
         app.confirm_commit_checkout(selected);
         assert!(
-            matches!(app.checkout_confirmation.as_ref().unwrap().chosen(),
+            matches!(&app.checkout_confirmation.as_ref().unwrap().choices[0],
             crate::checkout::Request::Commit { id, .. } if *id == selected)
         );
         assert!(
@@ -3268,13 +2288,11 @@ mod tests {
             *file,
             Ok(crate::diff::sidebyside::build(b"", b"hello\n")),
         );
-        app.diff_view_mut().unwrap().scroll = 17;
         app.resume_diff();
         let Mode::Diff(v) = &app.mode else {
             panic!("expected resumed diff")
         };
         assert_eq!(v.id, id);
-        assert_eq!(v.scroll, 17);
         assert!(v.diff.is_some());
         assert!(app.pending_requests().is_empty());
         app.park_diff();
@@ -3288,7 +2306,7 @@ mod tests {
     }
 
     #[test]
-    fn details_tree_hands_over_to_the_diff_view_and_back() {
+    fn details_tree_selection_survives_parking_and_resuming_a_diff() {
         use crate::diff::{ChangeKind, FileChange, TreeDiff};
         let mut app = app_with(10);
         app.sync_details_changes();
@@ -3310,31 +2328,27 @@ mod tests {
             .set_tree(Ok(TreeDiff {
                 files: vec![change("src/a.rs"), change("b.rs")],
             }));
-        app.details_cursor.rows = 5;
-        // Tab: list → details → files.
-        app.handle_key(key(KeyCode::Tab));
-        app.handle_key(key(KeyCode::Tab));
-        assert_eq!(app.focus, Focus::Files);
-        app.handle_key(key(KeyCode::Down)); // a.rs
-        app.handle_key(key(KeyCode::Down)); // b.rs
-        app.handle_key(key(KeyCode::Enter));
+        let tree = &app.details_changes.as_ref().unwrap().tree;
+        app.details_cursor.select(tree, 2);
+        app.open_diff();
         let Mode::Diff(v) = &app.mode else {
             panic!("expected diff view")
         };
         assert_eq!(v.changes.key, cs_key, "change set reused, no recomputation");
         assert_eq!(v.current, Some(1), "opened at b.rs");
         assert!(app.details_changes.is_none());
-        app.handle_key(key(KeyCode::Esc));
-        assert_eq!(
-            app.details_changes.as_ref().map(|c| c.key),
-            Some(cs_key),
-            "handed back"
-        );
-        assert_eq!(app.details_cursor.sel, 2);
+        app.park_diff();
+        app.sync_details_changes();
+        assert_eq!(app.parked_diff.as_ref().unwrap().changes.key, cs_key);
+        app.resume_diff();
+        let Mode::Diff(view) = &app.mode else {
+            panic!("expected resumed diff")
+        };
+        assert_eq!(view.cursor.sel, 2);
+        assert_eq!(view.current, Some(1));
+        app.park_diff();
         // Selecting another commit starts a fresh set.
-        app.handle_key(key(KeyCode::Tab)); // back to the list
-        assert_eq!(app.focus, Focus::List);
-        app.handle_key(key(KeyCode::Down));
+        app.select_graph(1);
         app.sync_details_changes();
         assert_ne!(app.details_changes.as_ref().unwrap().key, cs_key);
     }
@@ -3342,8 +2356,7 @@ mod tests {
     #[test]
     fn stale_cache_is_swapped_only_when_walk_completes() {
         let mut app = app_with(5);
-        app.handle_key(key(KeyCode::Down));
-        app.handle_key(key(KeyCode::Down));
+        app.select_graph(2);
         let keep = app.selected_id().unwrap();
         app.start_walk();
         assert_eq!(app.load, LoadState::Refreshing);

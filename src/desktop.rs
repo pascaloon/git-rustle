@@ -1055,7 +1055,7 @@ impl Desktop {
         let diff_path = cx.new(TextBlock::new);
         let new_branch = cx.new(|cx| {
             let mut state = InputState::new(window, cx).placeholder("New branch (optional)");
-            state.set_value(engine.app.pending.branch.value.clone(), window, cx);
+            state.set_value(engine.app.pending.branch.clone(), window, cx);
             state
         });
         let api = cx.new(|cx| InputState::new(window, cx).placeholder("API URL"));
@@ -1093,8 +1093,8 @@ impl Desktop {
             cx.subscribe(&description, |v, state, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     let was_blank = v.draft_text.trim().is_empty();
-                    v.engine.app.pending.description.value = state.read(cx).value().to_string();
-                    v.draft_text = v.engine.app.pending.description.value.clone();
+                    v.engine.app.pending.description = state.read(cx).value().to_string();
+                    v.draft_text = v.engine.app.pending.description.clone();
                     if was_blank != v.draft_text.trim().is_empty() {
                         cx.notify();
                     }
@@ -1102,7 +1102,7 @@ impl Desktop {
             }),
             cx.subscribe(&new_branch, |v, state, event, cx| {
                 if matches!(event, InputEvent::Change) {
-                    v.engine.app.pending.branch.value = state.read(cx).value().to_string();
+                    v.engine.app.pending.branch = state.read(cx).value().to_string();
                     cx.notify();
                 }
             }),
@@ -1562,12 +1562,12 @@ impl Desktop {
         }
         self.sync_request_repository();
         let app = &self.engine.app;
-        if app.pending.description.value != self.draft_text {
-            self.draft_text = app.pending.description.value.clone();
+        if app.pending.description != self.draft_text {
+            self.draft_text = app.pending.description.clone();
             self.description
                 .update(cx, |s, cx| s.set_value(self.draft_text.clone(), window, cx));
             self.new_branch.update(cx, |s, cx| {
-                s.set_value(app.pending.branch.value.clone(), window, cx)
+                s.set_value(app.pending.branch.clone(), window, cx)
             });
         }
         if app.settings.open && !app.settings.busy {
@@ -1610,12 +1610,11 @@ impl Desktop {
             let document = details
                 .map(crate::desktop_details::document)
                 .unwrap_or_default();
-            self.detail_text.update(cx, |s, cx| {
-                s.set_document(document, &app.search.text.value, cx)
-            });
+            self.detail_text
+                .update(cx, |s, cx| s.set_document(document, &app.search.text, cx));
         }
         self.detail_text
-            .update(cx, |s, cx| s.set_query(&app.search.text.value, cx));
+            .update(cx, |s, cx| s.set_query(&app.search.text, cx));
         let path = match &app.mode {
             Mode::Diff(d) => d
                 .current_change()
@@ -1637,8 +1636,8 @@ impl Desktop {
         let app = &mut self.engine.app;
         let was_active = app.search.active();
         let selected = self.selected_commits.last(app.selected_id());
-        app.search.text.value = search_query(self.search_field, text);
-        self.matches = Matches::new(&app.search.text.value);
+        app.search.text = search_query(self.search_field, text);
+        self.matches = Matches::new(&app.search.text);
         app.search.changed();
         if was_active
             && !app.search.active()
@@ -2113,39 +2112,14 @@ impl Desktop {
             }
             Action::JumpBranch => {
                 self.selected_commits.clear();
-                if let Some(target) = app.branches.chosen().map(|e| e.target.clone())
-                    && let Ok(id) = gix::ObjectId::from_hex(target.sha.as_bytes())
-                {
-                    app.clear_search();
-                    if let Some(i) = app.history.index_of(&id) {
-                        app.select(i);
-                        app.branches.open = false;
-                    } else if target
-                        .remote
-                        .as_ref()
-                        .is_some_and(|r| app.branches.remotes.contains_key(r))
-                    {
-                        app.branches
-                            .preview_targets
-                            .retain(|t| t.remote != target.remote || t.name != target.name);
-                        app.branches.preview_targets.push(target);
-                        app.branches.pending_jump = Some(id);
-                        app.branches.preview_requested = true;
-                        app.branches.status = "Loading remote history…".into();
-                    }
+                if app.jump_to_branch() {
                     self.search.update(cx, |s, cx| s.set_value("", window, cx));
                 }
             }
             Action::CancelCheckout => app.checkout_confirmation = None,
             Action::Confirm(i) => {
-                if !app.branches.busy
-                    && !app.pending.busy
-                    && let Some(dialog) = app.checkout_confirmation.take()
-                {
-                    app.checkout_request = dialog.choices.get(i).cloned();
-                    if app.checkout_request.is_some() && !self.engine.operation_error {
-                        self.engine.operation_status.clear();
-                    }
+                if app.accept_checkout(i) && !self.engine.operation_error {
+                    self.engine.operation_status.clear();
                 }
             }
             Action::SettingsTab(i) => {

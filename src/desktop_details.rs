@@ -1,7 +1,7 @@
 //! Cached, selectable sections for the commit inspector.
 use crate::desktop_text::{Document, TextRole};
 use crate::git::CommitDetails;
-use crate::ui::time::format_absolute;
+use crate::time::format_absolute;
 
 pub fn document(details: &CommitDetails) -> Document {
     let mut doc = Document::default();

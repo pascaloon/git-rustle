@@ -1,8 +1,6 @@
-#![allow(dead_code)] // Legacy adapters remain as regression-test references.
 //! Branch browser state and bounded worker-only local activity scoring.
 use crate::git::{RefKind, RefSnapshot};
 use crate::remote;
-use crate::term::{KeyCode, KeyEvent};
 use gix::ObjectId;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -80,7 +78,6 @@ impl Default for Sort {
 #[derive(Clone, Debug)]
 pub struct Activity {
     pub author: String,
-    pub author_time: i64,
     pub commit_time: i64,
     pub recent: u32,
     /// Only the last 100 first-parent commits are examined; missing ancestry
@@ -124,7 +121,6 @@ pub fn local_activity(
                 target.clone(),
                 Activity {
                     author: tip.author_name,
-                    author_time: tip.author_time,
                     commit_time: tip.commit_time,
                     recent,
                     limited: next.is_some(),
@@ -243,7 +239,6 @@ pub struct Browser {
     pub status: String,
     pub errors: Vec<String>,
     pub want_refresh: Option<bool>,
-    pub jump: Option<ObjectId>,
     pub preview_targets: Vec<Target>,
     pub preview_requested: bool,
     pub pending_jump: Option<ObjectId>,
@@ -712,51 +707,6 @@ impl Browser {
         self.selected = index.min(self.visible.len().saturating_sub(1));
         self.ensure_visible();
     }
-
-    pub fn move_by(&mut self, delta: isize) {
-        self.select(self.selected.saturating_add_signed(delta));
-    }
-
-    pub fn handle_key(&mut self, key: KeyEvent) {
-        match (key.code, key.ctrl) {
-            (KeyCode::Esc, _) => self.open = false,
-            (KeyCode::Up, _) => self.move_by(-1),
-            (KeyCode::Down, _) => self.move_by(1),
-            (KeyCode::PageUp, _) => self.move_by(-(self.rows.max(1) as isize)),
-            (KeyCode::PageDown, _) => self.move_by(self.rows.max(1) as isize),
-            (KeyCode::Home, _) => {
-                self.reset_to_top();
-                self.ensure_visible();
-            }
-            (KeyCode::End, _) => {
-                self.select(usize::MAX);
-            }
-            (KeyCode::F(5), _) | (KeyCode::Char('r'), true) if !self.loading && !self.busy => {
-                self.want_refresh = Some(true)
-            }
-            (KeyCode::Tab, _) => {
-                self.jump = self
-                    .chosen()
-                    .and_then(|e| ObjectId::from_hex(e.target.sha.as_bytes()).ok());
-            }
-            (KeyCode::Backspace, _) => {
-                self.query.pop();
-                self.reset_to_top();
-                self.filter();
-            }
-            (KeyCode::Char('u'), true) => {
-                self.query.clear();
-                self.reset_to_top();
-                self.filter();
-            }
-            (KeyCode::Char(c), false) if !key.alt && !c.is_control() && self.query.len() < 256 => {
-                self.query.push(c);
-                self.reset_to_top();
-                self.filter();
-            }
-            _ => {}
-        }
-    }
 }
 
 #[cfg(test)]
@@ -791,7 +741,6 @@ mod tests {
                     e.target.clone(),
                     Activity {
                         author: "Owner".into(),
-                        author_time: 1,
                         commit_time: if e.target.name == "middle" { 30 } else { 10 },
                         recent: if e.target.name == "zeta" { 5 } else { 1 },
                         limited: false,
@@ -979,7 +928,6 @@ mod tests {
                         e.target.clone(),
                         Activity {
                             author: "Owner".into(),
-                            author_time: 1,
                             commit_time: (i % 97) as i64,
                             recent: (i % 101) as u32,
                             limited: false,
@@ -1055,7 +1003,6 @@ mod tests {
                     target.clone(),
                     Activity {
                         author: tip.author_name,
-                        author_time: tip.author_time,
                         commit_time: tip.commit_time,
                         recent,
                         limited: next.is_some(),
@@ -1129,20 +1076,8 @@ mod tests {
                 for ((target, a, _), (other, b, _)) in old.iter().zip(&weighted) {
                     assert_eq!(target, other);
                     assert_eq!(
-                        (
-                            a.author.as_str(),
-                            a.author_time,
-                            a.commit_time,
-                            a.recent,
-                            a.limited
-                        ),
-                        (
-                            b.author.as_str(),
-                            b.author_time,
-                            b.commit_time,
-                            b.recent,
-                            b.limited
-                        )
+                        (a.author.as_str(), a.commit_time, a.recent, a.limited),
+                        (b.author.as_str(), b.commit_time, b.recent, b.limited)
                     );
                 }
                 let score: u64 = weighted.iter().map(|(_, _, score)| u64::from(*score)).sum();
@@ -1174,7 +1109,6 @@ mod tests {
     fn owner_activity(author: &str) -> Activity {
         Activity {
             author: author.into(),
-            author_time: 1,
             commit_time: 1,
             recent: 1,
             limited: false,
@@ -1398,7 +1332,6 @@ mod tests {
                         e.target.clone(),
                         Activity {
                             author: "Author".into(),
-                            author_time: 1000,
                             commit_time: 1000,
                             recent: if reverse { 21 - rank } else { rank },
                             limited: false,
@@ -1410,7 +1343,7 @@ mod tests {
         browser.install_activity(scores(&browser.entries, false), Some(&refs));
         assert_eq!(browser.chosen().unwrap().target.name, "branch-20");
         assert_eq!((browser.selected, browser.scroll), (0, 0));
-        browser.move_by(4);
+        browser.select(browser.selected + 4);
         let chosen = browser.chosen().unwrap().target.clone();
         browser.install_activity(scores(&browser.entries, true), Some(&refs));
         assert_eq!(browser.chosen().unwrap().target, chosen);
@@ -1429,7 +1362,7 @@ mod tests {
     }
 
     #[test]
-    fn activity_orders_branches_and_preserves_selection_filter_and_rendering() {
+    fn activity_orders_branches_and_preserves_selection_and_filter() {
         let id = |s: &str| ObjectId::from_hex(s.repeat(40).as_bytes()).unwrap();
         let refs = RefSnapshot {
             refs: vec![
@@ -1465,7 +1398,6 @@ mod tests {
                     e.target.clone(),
                     Activity {
                         author: "Graph Author With Long Name".into(),
-                        author_time: 1000,
                         commit_time: if e.target.name == "latest" {
                             2000
                         } else {
@@ -1491,38 +1423,10 @@ mod tests {
             ["latest", "busy", "alphabetical"]
         );
         assert_eq!(browser.chosen().unwrap().target, chosen);
-        let mut screen = crate::term::Screen::new(120, 20);
-        crate::ui::branches::draw(&mut browser, &mut screen, "test", 1000 + 3 * 3600);
-        let text: String = screen.test_cells().iter().map(|c| c.ch).collect();
-        assert!(text.contains("Graph Author With Long Name"));
-        assert!(!text.contains("[local]"));
-        assert!(!text.contains("Activity:"));
-        assert!(text.contains("3h"));
-        assert!(text.contains("4 /wk"));
-        assert!(
-            screen
-                .test_cells()
-                .iter()
-                .any(|c| c.ch == 'G' && c.style.fg == crate::ui::theme::FG_AUTHOR)
-        );
-        assert!(
-            screen
-                .test_cells()
-                .iter()
-                .any(|c| c.ch == '3' && c.style.fg == crate::ui::theme::FG_DATE)
-        );
         browser.query = "busy".into();
         browser.rebuild(Some(&refs));
         assert_eq!(browser.visible.len(), 1);
         assert_eq!(browser.chosen().unwrap().target.name, "busy");
-        for w in [20, 49, 50, 69, 70] {
-            crate::ui::branches::draw(
-                &mut browser,
-                &mut crate::term::Screen::new(w, 10),
-                "test",
-                1000,
-            );
-        }
         let remote = remote::Remote::parse("origin", "https://github.com/git/git", None).unwrap();
         for (cached, stale) in [(false, false), (true, false), (true, true)] {
             browser.update(
@@ -1538,11 +1442,6 @@ mod tests {
                 },
                 Some(&refs),
             );
-            crate::ui::branches::draw(&mut browser, &mut screen, "test", 1000);
-            let text: String = screen.test_cells().iter().map(|c| c.ch).collect();
-            // The local primary row owns its exact same-tip remote alias. The
-            // terminal renderer shows the primary label; native rows show both.
-            assert!(text.contains("busy"));
             assert_eq!(browser.visible.len(), 1);
             let paired = browser.chosen().unwrap();
             assert!(paired.target.remote.is_none());
@@ -1555,7 +1454,6 @@ mod tests {
                     .collect::<Vec<_>>(),
                 ["origin/busy"]
             );
-            assert!(!text.contains("cached") && !text.contains("stale") && !text.contains("live"));
         }
     }
 
@@ -1593,7 +1491,7 @@ mod tests {
             .iter()
             .map(|e| e.target.clone())
             .collect::<Vec<_>>();
-        let now = crate::ui::time::now_unix();
+        let now = crate::time::now_unix();
         let mut samples = Vec::new();
         for n in 0..16 {
             let start = std::time::Instant::now();
@@ -1602,19 +1500,10 @@ mod tests {
             let start = std::time::Instant::now();
             browser.install_activity(values, Some(&refs));
             let sort_ms = start.elapsed().as_secs_f64() * 1000.0;
-            let mut screen = crate::term::Screen::new(120, 40);
-            let start = std::time::Instant::now();
-            for _ in 0..200 {
-                browser.move_by(1);
-                if browser.selected + 1 == browser.visible.len() {
-                    browser.move_by(-(browser.visible.len() as isize));
-                }
-                crate::ui::branches::draw(&mut browser, &mut screen, "benchmark", now);
-                std::hint::black_box(screen.test_cells());
-            }
-            let scroll_ms = start.elapsed().as_secs_f64() * 1000.0 / 200.0;
             if n > 0 {
-                samples.push(serde_json::json!({"sample":n-1,"activityMs":score_ms,"installSortMs":sort_ms,"scrollDrawMs":scroll_ms}));
+                samples.push(
+                    serde_json::json!({"sample":n-1,"activityMs":score_ms,"installSortMs":sort_ms}),
+                );
             }
         }
         println!(

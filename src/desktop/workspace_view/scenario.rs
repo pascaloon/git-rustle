@@ -290,7 +290,7 @@ impl Desktop {
                     self.set_header_hover(true, cx);
                     return;
                 }
-                assert!(self.engine.app.pending.description.value.is_empty());
+                assert!(self.engine.app.pending.description.is_empty());
                 if matches!(mode, "workspace-grouped" | "workspace-group-picker") {
                     self.workspaces.scenario.group_pin_top = second_pin_top;
                 }
@@ -352,10 +352,10 @@ impl Desktop {
             }
             7 if first_selected => {
                 assert_eq!(
-                    self.engine.app.pending.description.value,
+                    self.engine.app.pending.description,
                     "Draft for first checkout"
                 );
-                assert_eq!(self.engine.app.pending.branch.value, "draft-branch");
+                assert_eq!(self.engine.app.pending.branch, "draft-branch");
                 self.workspaces.scenario.phase = 8;
                 self.toggle_pin(pins[0].clone(), cx);
             }
@@ -386,7 +386,7 @@ impl Desktop {
                 assert!(bounds.left() >= rail.left() && bounds.right() <= rail.right());
                 assert!(bounds.top() >= rail.top() && bounds.bottom() <= rail.bottom());
                 assert_eq!(
-                    self.engine.app.pending.description.value,
+                    self.engine.app.pending.description,
                     "Draft for first checkout"
                 );
                 assert!(!self.pinned(self.engine.repository_root().unwrap()));
@@ -396,7 +396,7 @@ impl Desktop {
             29 if !home && changes.is_some_and(|(_, selected)| selected) => {
                 assert!(matches!(self.current_tab(), Tab::Graph));
                 assert_eq!(
-                    self.engine.app.pending.description.value,
+                    self.engine.app.pending.description,
                     "Draft for first checkout"
                 );
                 self.workspaces.scenario.phase = 30;
@@ -424,7 +424,7 @@ impl Desktop {
                         .is_some_and(|root| same(root, &pins[2]))
                 );
                 assert_eq!(
-                    self.engine.app.pending.description.value,
+                    self.engine.app.pending.description,
                     "Draft for first checkout"
                 );
                 self.workspace_scenario_finished();

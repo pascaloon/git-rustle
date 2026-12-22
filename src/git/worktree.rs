@@ -1113,8 +1113,6 @@ mod tests {
         app.pending.autofocus = true;
         app.install_pending(Ok(snapshot(&repo).unwrap()));
         app.sync_details_changes();
-        app.focus = crate::app::Focus::Files;
-        app.pending.description.value = "Benchmark pending commit".into();
         let mut samples = Vec::new();
         for n in 0..16 {
             let start = Instant::now();
@@ -1130,18 +1128,8 @@ mod tests {
             let diff = crate::diff::file_diff(&repo, &value.files[0]).unwrap();
             let file_ms = start.elapsed().as_secs_f64() * 1000.0;
             assert!(diff.added > 0);
-            let mut screen = crate::term::Screen::new(120, 40);
-            let areas = crate::ui::compute_areas(120, 40, 48);
-            let start = Instant::now();
-            for _ in 0..200 {
-                let changes = app.details_changes.as_ref().unwrap();
-                app.details_cursor.move_by(&changes.tree, 1);
-                crate::ui::draw(&mut app, &mut screen, &areas, 1700000000);
-                std::hint::black_box(screen.test_cells());
-            }
-            let draw_ms = start.elapsed().as_secs_f64() * 1000.0 / 200.0;
             if n > 0 {
-                samples.push(serde_json::json!({"sample":n-1,"statusMs":status_ms,"bulkCheckMs":checks_ms,"fileDiffMs":file_ms,"selectDrawMs":draw_ms}));
+                samples.push(serde_json::json!({"sample":n-1,"statusMs":status_ms,"bulkCheckMs":checks_ms,"fileDiffMs":file_ms}));
             }
         }
         println!(

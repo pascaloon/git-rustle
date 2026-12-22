@@ -1161,13 +1161,12 @@ cargo test --release branches::tests::benchmark_browser -- --ignored --exact --n
 Remove-Item Env:GIT_RUSTLE_BENCH_BRANCHES
 ```
 
-The component harness times worker scoring, browser installation/sorting, and
-200 selection-plus-draw steps per sample on a 120×40 in-memory screen. It discards
-one warm-up and retains 15 samples. The optional thousand-branch case uses the
-first 1,000 commit IDs from `git rev-list --all` as synthetic branch tips without
-writing refs. Drawing excludes terminal flushing and input delivery; native entry
-frames are measured since startup and include the scripted 40 ms input delay.
-The activity worker interval ends at message receipt, before sorting and drawing.
+The component harness times worker scoring and browser installation/sorting.
+It discards one warm-up and retains 15 samples. The optional thousand-branch
+case uses the first 1,000 commit IDs from `git rev-list --all` as synthetic
+branch tips without writing refs. Native entry frames are measured since startup
+and include the scripted 40 ms input delay. The activity worker interval ends
+at message receipt, before sorting and drawing.
 
 With a freshly prepared native fixture from section 6, measure the new actions:
 
@@ -1224,10 +1223,9 @@ main entry through the composer console flush. File-diff and commit intervals
 run from request dispatch to result receipt, excluding scripted typing and delays.
 The baseline cannot perform these new actions, so they are candidate-only.
 The 1,000-file component fixture separately measures status, whole-tree checkbox
-updates, one working-file diff, and mean selection/draw time over 200 frames per
-sample. Drawing includes both graph and composer on a 120×40 in-memory screen,
-excluding terminal flushing and input delivery. Retain raw samples and screens;
-small fixtures do not establish large-worktree commit or live-hook latency.
+updates and one working-file diff. Use the native pending-graph scenario for
+desktop rendering. Retain raw samples and screens. Small fixtures do not
+establish large-worktree commit or live-hook latency.
 
 ## Startup HEAD selection measurements
 
@@ -1270,12 +1268,9 @@ try {
 ```
 
 If Cargo compiled the harness, let the build finish and rerun for recorded
-measurements. It loads the real local history once, measures label installation
-separately, and draws 200 selection steps per sample near HEAD on a 120×40 screen
-with 38 graph rows. It records one discarded warm-up plus 15 samples, reporting
-mean selection/draw time per step. This excludes terminal flushing, input
-delivery, network requests, and the initial history walk. Compare startup with
-the preserved native executable separately and verify native screen contents.
+measurements. The harness loads local history once, discards one warm-up and
+records 15 samples of label installation. Use the native graph scenarios to
+verify rendering and compare startup with the preserved executable separately.
 
 ## Graph refresh shortcut measurements
 

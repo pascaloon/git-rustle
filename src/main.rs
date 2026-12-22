@@ -18,8 +18,7 @@ mod recent;
 mod remote;
 mod search;
 mod settings;
-mod term;
-mod ui;
+mod time;
 
 mod appearance;
 mod desktop;

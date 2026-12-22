@@ -54,8 +54,7 @@ impl Query {
 
 #[derive(Default)]
 pub struct Search {
-    pub text: crate::pending::Text,
-    pub editing: bool,
+    pub text: String,
     pub generation: u64,
     pub wanted: bool,
     pub busy: bool,
@@ -64,7 +63,7 @@ pub struct Search {
 }
 impl Search {
     pub fn active(&self) -> bool {
-        !self.text.value.trim().is_empty()
+        !self.text.trim().is_empty()
     }
     pub fn changed(&mut self) {
         self.generation += 1;
@@ -695,8 +694,7 @@ impl Index {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{App, Focus, Mode};
-    use crate::term::{KeyCode, KeyEvent};
+    use crate::app::{App, Mode};
     use std::path::Path;
 
     fn git(path: &Path, args: &[&str]) -> String {
@@ -806,14 +804,6 @@ mod tests {
             |r| result = Some(r),
         );
         result.unwrap()
-    }
-    fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent {
-            code,
-            ctrl: false,
-            shift: false,
-            alt: false,
-        }
     }
 
     #[test]
@@ -1012,18 +1002,13 @@ mod tests {
     }
 
     #[test]
-    fn filtered_rows_navigate_real_commits_and_escape_restores_the_graph() {
+    fn filtered_rows_navigate_real_commits_and_clearing_restores_the_graph() {
         let (_dir, repo, input) = fixture();
         let mut app = App::new();
         app.set_cached(input.history.clone(), true);
         app.list_rows = 10;
-        app.handle_key(key(KeyCode::Char('/')));
-        for ch in "a: bób".chars() {
-            app.handle_key(key(KeyCode::Char(ch)));
-        }
-        assert!(app.search.editing);
-        assert!(!app.settings.open);
-        assert!(!app.branches.open);
+        app.search.text = "a: bób".into();
+        app.search.changed();
         let request = app.search_request().unwrap();
         let generation = request.generation;
         let latest = AtomicU64::new(generation);
@@ -1034,26 +1019,20 @@ mod tests {
         assert_eq!(app.graph_len(), 2);
         assert_eq!(app.selected, 1);
         assert_eq!(app.history_index(1), Some(2));
-        app.handle_key(key(KeyCode::Down));
+        app.select_graph(1);
         assert_eq!(app.selected, 2);
-        app.handle_key(key(KeyCode::Enter));
-        assert!(!app.search.editing);
-        assert!(app.checkout_confirmation.is_none());
-        app.handle_key(key(KeyCode::Char(' ')));
-        assert_eq!(app.marks, [input.history.commits[2].id]);
-        app.handle_key(key(KeyCode::Char('d')));
+        app.open_diff();
         assert!(matches!(app.mode, Mode::Diff(_)));
-        app.handle_key(key(KeyCode::Esc));
+        app.park_diff();
         assert!(matches!(app.mode, Mode::Graph));
         assert!(app.search.active());
-        app.handle_key(key(KeyCode::Esc));
+        app.clear_search();
         assert!(!app.search.active());
         assert_eq!(app.graph_len(), 3);
         assert_eq!(app.selected, 2);
-        assert!(!app.quit);
-        app.search.text.value = "m: no matching words here".into();
+        app.search.text = "m: no matching words here".into();
         app.search.changed();
-        let r = run(&mut index, &repo, &input, &app.search.text.value);
+        let r = run(&mut index, &repo, &input, &app.search.text);
         let r = Matches {
             generation: app.search.generation,
             ..r
@@ -1061,14 +1040,12 @@ mod tests {
         app.install_search(r);
         assert_eq!(app.graph_len(), 0);
         assert_eq!(app.selected_id(), None);
-        app.confirm_graph_checkout();
-        assert!(app.checkout_confirmation.is_none());
-        app.handle_key(key(KeyCode::Down));
+        app.select_graph(1);
+        assert_eq!(app.selected_id(), None);
         assert_eq!(app.graph_len(), 0);
         let r = run(&mut index, &repo, &input, "a: Alice");
         assert!(!app.install_search(r));
         app.clear_search();
-        app.focus = Focus::List;
     }
 
     #[test]
@@ -1118,10 +1095,8 @@ mod tests {
         let (dir, repo, input) = fixture();
         let mut app = App::new();
         app.set_cached(input.history.clone(), true);
-        app.handle_key(key(KeyCode::Char('/')));
-        for ch in "a: bób".chars() {
-            app.handle_key(key(KeyCode::Char(ch)));
-        }
+        app.search.text = "a: bób".into();
+        app.search.changed();
         let mut index = Index::default();
         let request = app.search_request().unwrap();
         let latest = AtomicU64::new(request.generation);
@@ -1130,10 +1105,12 @@ mod tests {
             old = Some(r.clone());
             app.install_search(r);
         });
+        // The desktop Select action cancels deferred HEAD focus before changing rows.
+        app.begin_navigation();
         app.select_graph(1);
         let selected = app.selected;
         app.set_refs(crate::git::snapshot_refs(&repo).unwrap());
-        assert_eq!(app.search.text.value, "a: bób");
+        assert_eq!(app.search.text, "a: bób");
         assert!(app.search.wanted);
         assert!(!app.install_search(old.unwrap()));
         let request = app.search_request().unwrap();

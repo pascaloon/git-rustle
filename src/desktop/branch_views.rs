@@ -254,9 +254,9 @@ impl Desktop {
                                         .activity
                                         .as_ref()
                                         .map(|a| {
-                                            crate::ui::time::format_relative(
+                                            crate::time::format_relative(
                                                 a.commit_time,
-                                                crate::ui::time::now_unix(),
+                                                crate::time::now_unix(),
                                             )
                                         })
                                         .unwrap_or_default(),

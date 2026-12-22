@@ -162,7 +162,7 @@ impl Desktop {
                 .result
                 .as_ref()
                 .is_some_and(|r| r.done && r.rows.len() == 1),
-            2 => self.engine.app.search.text.value == "a:",
+            2 => self.engine.app.search.text == "a:",
             3 => !self.engine.app.search.active(),
             4 | 5 => self.engine.app.branches.query == self.filter_bench.owner_query,
             6 => self.engine.app.branches.query.is_empty(),

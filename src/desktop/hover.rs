@@ -625,7 +625,7 @@ mod tests {
                 (row.cells, row.node_lane, vec![])
             })
             .collect();
-        app.search.text.value = "m: found".into();
+        app.search.text = "m: found".into();
         app.search.result = Some(Matches {
             generation: 0,
             rows,
@@ -903,7 +903,7 @@ mod tests {
 
         // The only match is HEAD. Its real parent and the synthetic pending
         // row are both absent from the filtered layout.
-        app.search.text.value = "m: match".into();
+        app.search.text = "m: match".into();
         let projected = Layout::new().push(&app.history.commits[index].id, &[]);
         let cell = projected.cells[0];
         app.search.result = Some(Matches {
@@ -924,7 +924,7 @@ mod tests {
     #[test]
     fn same_generation_partial_search_relayouts_and_rebinds_only_on_real_hover() {
         let mut app = fixture();
-        app.search.text.value = "m: match".into();
+        app.search.text = "m: match".into();
         app.search.generation = 9;
         app.search.result = Some(Matches {
             generation: 9,

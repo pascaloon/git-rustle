@@ -95,30 +95,12 @@ pub fn branch_choices(
 
 pub struct Confirmation {
     pub choices: Vec<Request>,
-    pub selected: usize,
-    /// Enter only confirms after a readable popup has actually been drawn.
-    pub ready: bool,
 }
 
 impl Confirmation {
     pub fn new(choices: Vec<Request>) -> Self {
         debug_assert!(!choices.is_empty());
-        Self {
-            choices,
-            selected: 0,
-            ready: false,
-        }
-    }
-
-    pub fn chosen(&self) -> &Request {
-        &self.choices[self.selected]
-    }
-
-    pub fn move_by(&mut self, delta: isize) {
-        self.selected = self
-            .selected
-            .saturating_add_signed(delta)
-            .min(self.choices.len() - 1);
+        Self { choices }
     }
 }
 

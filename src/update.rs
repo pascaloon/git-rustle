@@ -225,8 +225,8 @@ impl CommitDraft {
             );
         }
         Self {
-            description: app.pending.description.value.clone(),
-            branch: app.pending.branch.value.clone(),
+            description: app.pending.description.clone(),
+            branch: app.pending.branch.clone(),
             checks,
         }
     }
@@ -244,10 +244,8 @@ pub fn take_draft() -> Option<CommitDraft> {
 
 pub fn restore_draft(engine: &mut crate::engine::Engine, draft: Option<CommitDraft>) {
     if let Some(draft) = draft {
-        engine.app.pending.description.cursor = draft.description.len();
-        engine.app.pending.description.value = draft.description;
-        engine.app.pending.branch.cursor = draft.branch.len();
-        engine.app.pending.branch.value = draft.branch;
+        engine.app.pending.description = draft.description;
+        engine.app.pending.branch = draft.branch;
         engine.app.pending.checks = draft.checks;
     }
 }

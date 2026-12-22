@@ -158,9 +158,9 @@ impl Desktop {
                                 .text_color(rgb(palette().muted))
                                 .child(requests::avatar(self.avatars.image(&id), author, 18.))
                                 .child(div().flex_1().text_ellipsis().child(author.to_owned()))
-                                .child(crate::ui::time::format_relative(
+                                .child(crate::time::format_relative(
                                     commit_time,
-                                    crate::ui::time::now_unix(),
+                                    crate::time::now_unix(),
                                 )),
                         ),
                 );
@@ -419,9 +419,9 @@ impl Desktop {
                     .text_right()
                     .text_size(px(12.))
                     .text_color(rgb(palette().muted))
-                    .child(crate::ui::time::format_relative(
+                    .child(crate::time::format_relative(
                         commit_time,
-                        crate::ui::time::now_unix(),
+                        crate::time::now_unix(),
                     )),
             );
 

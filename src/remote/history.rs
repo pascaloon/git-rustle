@@ -456,7 +456,6 @@ pub fn branch_activity(
     }
     Ok(crate::branches::Activity {
         author: first.author_name,
-        author_time: first.author_time,
         commit_time: first.commit_time,
         recent,
         limited: next.is_some(),
@@ -1091,12 +1090,7 @@ mod tests {
                 .iter()
                 .position(|&i| app.branches.entries[i].target.name == "only-server")
                 .unwrap();
-            app.handle_key(crate::term::KeyEvent {
-                code: crate::term::KeyCode::Tab,
-                ctrl: false,
-                shift: false,
-                alt: false,
-            });
+            assert!(app.jump_to_branch());
             assert_eq!(app.branches.pending_jump, Some(oid(&tip).unwrap()));
             assert!(app.branches.preview_requested);
             let before = command::checked(dir.path(), &["show-ref"]).unwrap();
@@ -1116,11 +1110,8 @@ mod tests {
             app.finish_branch_jump();
             assert_eq!(app.selected_id(), Some(oid(&tip).unwrap()));
             assert!(!app.branches.open);
-            app.toggle_mark(oid(&tip).unwrap());
-            app.toggle_mark(refs.head_id.unwrap());
-            app.open_diff();
+            app.open_selected_diff(&[oid(&tip).unwrap(), refs.head_id.unwrap()]);
             assert!(matches!(app.mode, crate::app::Mode::Diff(_)));
-            assert_eq!(app.marks.len(), 2);
             assert_eq!(before, command::checked(dir.path(), &["show-ref"]).unwrap());
             assert!(crate::git::commit_details(&repo, &oid(&tip).unwrap()).is_err());
             assert_eq!(server.join().unwrap().len(), 2);
@@ -1261,40 +1252,18 @@ mod tests {
             app.select(0);
             app.sync_details_changes();
             assert!(app.details_changes.is_some());
-            app.toggle_mark(oid(&tip).unwrap());
             app.open_diff();
-            assert_eq!(app.marks, vec![oid(&tip).unwrap()]);
             assert!(matches!(app.mode, crate::app::Mode::Diff(_)));
             app.mode = crate::app::Mode::Graph;
-            let mut screen = crate::term::Screen::new(110, 25);
-            crate::ui::list::draw(
-                &mut app,
-                &mut screen,
-                crate::term::Rect::new(0, 0, 110, 25),
-                0,
+            assert!(
+                app.labels[&oid(&tip).unwrap()]
+                    .iter()
+                    .any(|label| label.name == "origin/v-next")
             );
-            assert_eq!(screen.test_cells()[0].ch, '○'); // ordinary merge glyph
-            assert_ne!(screen.test_cells()[0].style.fg, crate::ui::theme::FG_DATE);
-            let text: String = screen.test_cells().iter().map(|c| c.ch).collect();
-            assert!(!text.contains("[remote]"));
-            assert!(text.contains("origin/v-next"));
-            assert!(!text.contains("unrelated-same-tip"));
             assert!(
                 app.labels[&oid(&tip).unwrap()]
                     .iter()
                     .all(|label| !label.name.contains("unrelated"))
-            );
-            assert!(
-                screen
-                    .test_cells()
-                    .iter()
-                    .any(|c| c.style.fg == crate::ui::theme::FG_HASH)
-            );
-            assert!(
-                screen
-                    .test_cells()
-                    .iter()
-                    .any(|c| c.style.fg == crate::ui::theme::FG_AUTHOR)
             );
             let history = preview.history.unwrap();
             assert_eq!(history.len(), 4);

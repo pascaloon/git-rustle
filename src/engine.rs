@@ -4,7 +4,7 @@ mod remote_diff;
 use crate::model::History;
 use crate::{
     app::{self, App, LoadState, RefreshMode},
-    branches, cache, diff, git, pending, remote, search, settings, ui,
+    branches, cache, diff, git, pending, remote, search, settings, time,
 };
 use async_channel::{Receiver, Sender};
 use std::path::{Path, PathBuf};
@@ -1122,7 +1122,7 @@ impl Engine {
                 let tx = tx.clone();
                 timing.mark("branch activity requested");
                 thread::spawn(move || {
-                    let values = branches::local_activity(&r, &tips, ui::time::now_unix());
+                    let values = branches::local_activity(&r, &tips, time::now_unix());
                     let _ = tx.send_blocking(Msg::BranchActivity(generation, values, None));
                 });
             } else if let Some((target, remote)) = app.branches.next_remote_activity() {
@@ -1134,7 +1134,7 @@ impl Engine {
                         &r,
                         &remote,
                         &target.sha,
-                        ui::time::now_unix(),
+                        time::now_unix(),
                         no_cache,
                     ) {
                         Ok(value) => (vec![(target, value)], None),
@@ -1529,10 +1529,7 @@ impl Engine {
                     }
                 }
                 Msg::Settings(session, outcome) => {
-                    if matches!(
-                        &outcome,
-                        settings::Outcome::Saved(Ok(_)) | settings::Outcome::SavedPage(Ok(_))
-                    ) {
+                    if matches!(&outcome, settings::Outcome::SavedPage(Ok(_))) {
                         self.preview_epoch = self.preview_epoch.wrapping_add(1);
                         self.preview_cancel.store(true, Ordering::Relaxed);
                         self.preview_wanted = false;
@@ -1930,9 +1927,6 @@ impl Engine {
                     }
                 }
             }
-            if app.quit {
-                break;
-            }
         }
     }
     pub(super) fn local_refresh_ready(&self) -> bool {
@@ -2190,7 +2184,7 @@ mod tests {
             e.app.details.as_ref().map(|d| d.id) == e.app.selected_id()
         });
         assert_ne!(e.app.details.as_ref().unwrap().id, head);
-        e.app.search.text.value = "m: First".into();
+        e.app.search.text = "m: First".into();
         e.app.search.changed();
         until(&mut e, |e| {
             e.app.search.result.as_ref().is_some_and(|r| r.done)
@@ -2204,7 +2198,7 @@ mod tests {
         if let app::Mode::Diff(v) = &e.app.mode {
             assert_eq!(v.changes.files[0].path, "file.txt");
         }
-        e.app.close_diff();
+        e.app.park_diff();
         e.app.clear_search();
         e.app.want_refresh = true;
         until(&mut e, |e| {
@@ -2263,7 +2257,7 @@ mod tests {
     fn smart_refresh_retains_unchanged_graph_search_details_and_checks_local_state() {
         let dir = fixture();
         let mut e = quiet_engine(dir.path());
-        e.app.search.text.value = "m: First".into();
+        e.app.search.text = "m: First".into();
         e.app.search.changed();
         until(&mut e, |e| {
             e.app.search.result.as_ref().is_some_and(|r| r.done)
@@ -3122,14 +3116,14 @@ mod tests {
             .position(|n| n.name == "file.txt")
             .unwrap();
         cs.toggle_checked(node);
-        e.app.pending.description.value = "Desktop selected commit\n\nBody text".into();
-        e.app.pending.branch.value = "desktop-topic".into();
+        e.app.pending.description = "Desktop selected commit\n\nBody text".into();
+        e.app.pending.branch = "desktop-topic".into();
         e.app.request_commit();
         assert!(e.app.pending.request.is_some());
         until(&mut e, |e| {
             !e.app.pending.busy
                 && e.app.pending.request.is_none()
-                && e.app.pending.description.value.is_empty()
+                && e.app.pending.description.is_empty()
         });
         assert!(!e.app.pending.error, "{}", e.app.pending.status);
         let git = |args: &[&str]| {
@@ -3361,14 +3355,14 @@ mod tests {
             });
             let status_ms = start.elapsed().as_secs_f64() * 1000.;
             let main = e.app.head_id().unwrap();
-            e.app.pending.description.value = "Benchmark selected commit".into();
-            e.app.pending.branch.value = "benchmark-topic".into();
+            e.app.pending.description = "Benchmark selected commit".into();
+            e.app.pending.branch = "benchmark-topic".into();
             let start = Instant::now();
             e.app.request_commit();
             until(&mut e, |e| {
                 !e.app.pending.busy
                     && e.app.pending.request.is_none()
-                    && e.app.pending.description.value.is_empty()
+                    && e.app.pending.description.is_empty()
             });
             let commit_ms = start.elapsed().as_secs_f64() * 1000.;
             assert!(!e.app.pending.error, "{}", e.app.pending.status);
@@ -3442,7 +3436,7 @@ mod tests {
                     .is_some_and(|changes| changes.loaded)
         });
         assert!(e.app.history.index_of(&outside).is_none());
-        e.app.search.text.value = "m: definitely-no-match-inspector".into();
+        e.app.search.text = "m: definitely-no-match-inspector".into();
         e.app.search.changed();
         until(&mut e, |e| {
             e.app
@@ -3458,7 +3452,7 @@ mod tests {
         e.app.sync_details_changes();
         assert!(e.app.pending.selected);
         let original_selected = e.app.selected;
-        let search = e.app.search.text.value.clone();
+        let search = e.app.search.text.clone();
         e.app.inspect_commit(Some((outside, Some(parent))));
         until(&mut e, |e| {
             e.app
@@ -3497,7 +3491,7 @@ mod tests {
             assert_eq!(diff.source[0].as_ref(), b"second\n");
             assert_eq!(diff.source[1].as_ref(), b"outside inspector contents\n");
         }
-        e.app.close_diff();
+        e.app.park_diff();
         e.app.inspect_commit(None);
         let stale = git::commit_details(e.repo.as_ref().unwrap(), &outside).unwrap();
         e.tick(Some(Msg::Details(outside, Ok(stale))));
@@ -3505,7 +3499,7 @@ mod tests {
         assert!(e.app.inspected_id().is_none());
         assert!(e.app.pending.selected);
         assert_eq!(e.app.selected, original_selected);
-        assert_eq!(e.app.search.text.value, search);
+        assert_eq!(e.app.search.text, search);
         assert_eq!(e.app.graph_len(), 0);
         assert!(matches!(e.app.mode, app::Mode::Graph));
         e.app.clear_search();

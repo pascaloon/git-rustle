@@ -52,8 +52,6 @@ pub struct FileDiff {
     pub rows: Vec<Row>,
     pub added: u32,
     pub removed: u32,
-    /// Digits needed for the widest line number.
-    pub num_width: u8,
     /// Display width of the widest line (for horizontal scrolling).
     pub max_width: usize,
 }
@@ -128,7 +126,16 @@ pub fn build(old: &[u8], new: &[u8]) -> FileDiff {
     let mut max_width = 0usize;
     let mut line = |no: usize, text: &[u8], kind: LineKind| {
         let text = decode(text);
-        max_width = max_width.max(crate::term::screen::str_width(&text));
+        // Count wide characters twice, with at least one column per character.
+        let width = text
+            .chars()
+            .map(|ch| {
+                unicode_width::UnicodeWidthChar::width(ch)
+                    .unwrap_or(1)
+                    .clamp(1, 2)
+            })
+            .sum();
+        max_width = max_width.max(width);
         Line {
             no: no as u32 + 1,
             text,
@@ -246,19 +253,8 @@ pub fn build(old: &[u8], new: &[u8]) -> FileDiff {
         rows,
         added,
         removed,
-        num_width: digits(old_lines.len().max(new_lines.len()) as u32),
         max_width,
     }
-}
-
-fn digits(n: u32) -> u8 {
-    let mut d = 1u8;
-    let mut v = n;
-    while v >= 10 {
-        v /= 10;
-        d += 1;
-    }
-    d
 }
 
 /// Highlight ranges for a changed pair: everything outside the common prefix
@@ -329,7 +325,12 @@ mod tests {
         assert_eq!(k[2], "3Re|-");
         assert!(k.contains(&"10C|9Ch".to_string()));
         assert_eq!(k.last().unwrap(), "~7");
-        assert_eq!(d.num_width, 2);
+    }
+
+    #[test]
+    fn widest_line_includes_wide_characters_and_expanded_tabs() {
+        let diff = build(b"abc\n", "a\t界\n".as_bytes());
+        assert_eq!(diff.max_width, 6);
     }
 
     #[test]

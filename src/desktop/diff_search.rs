@@ -1249,7 +1249,7 @@ mod tests {
             })
             .collect();
         changes.set_tree(Ok(TreeDiff { files }));
-        let mut view = DiffView::new(1, changes, None, 30);
+        let mut view = DiffView::new(1, changes, None);
         view.changes.tree.set_all_expanded(false);
         view.show(Some(2));
         let row = reveal_current_file(&mut view).unwrap();

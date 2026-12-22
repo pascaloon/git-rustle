@@ -37,7 +37,7 @@ impl Desktop {
         {
             return Some("Select at least one file");
         }
-        let branch = pending.branch.value.trim();
+        let branch = pending.branch.trim();
         if !branch.is_empty() {
             if pending.snapshot.branch.as_deref() == Some(branch) {
                 return Some("Clear the branch field to use this branch");
@@ -49,7 +49,7 @@ impl Desktop {
                 return Some("Choose a valid new branch name");
             }
         }
-        if pending.description.value.trim().is_empty() {
+        if pending.description.trim().is_empty() {
             return Some("Enter a commit message");
         }
         None
@@ -67,7 +67,7 @@ impl Desktop {
         let count = app.active_changes().map_or(0, |cs| cs.checked_count());
         let reason = self.commit_blocker();
         let busy = pending.busy || pending.request.is_some();
-        let branch = pending.branch.value.trim();
+        let branch = pending.branch.trim();
         let detached = branch.is_empty() && pending.snapshot.branch.is_none();
         let target = if !branch.is_empty() {
             format!("Create {branch}")
@@ -88,7 +88,7 @@ impl Desktop {
             n => format!("Commit {n} files"),
         };
         let feedback = if pending.error
-            || (!pending.status.is_empty() && !busy && pending.description.value.is_empty())
+            || (!pending.status.is_empty() && !busy && pending.description.is_empty())
         {
             pending.status.lines().next().unwrap_or_default()
         } else {

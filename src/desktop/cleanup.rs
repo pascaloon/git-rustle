@@ -75,7 +75,7 @@ impl Desktop {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    crate::git::operations::cleanup::analyze(&path, crate::ui::time::now_unix())
+                    crate::git::operations::cleanup::analyze(&path, crate::time::now_unix())
                 })
                 .await;
             let _ = view.update(cx, |v, cx| {
@@ -405,9 +405,9 @@ impl Desktop {
                                             .child(entry.author.clone()),
                                     )
                                     .child(div().w(px(90.)).flex_shrink_0().text_right().child(
-                                        caption(crate::ui::time::format_relative(
+                                        caption(crate::time::format_relative(
                                             entry.time,
-                                            crate::ui::time::now_unix(),
+                                            crate::time::now_unix(),
                                         )),
                                     ))
                                     .into_any_element()

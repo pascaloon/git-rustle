@@ -213,7 +213,7 @@ pub fn storage_kib(root: &Path) -> Result<u64> {
     Ok(total)
 }
 pub fn cutoff(now: i64) -> i64 {
-    crate::ui::time::one_year_before(now)
+    crate::time::one_year_before(now)
 }
 pub fn analyze(root: &Path, now: i64) -> Result<Analysis> {
     let repo = super::super::open(root).map_err(err)?;
@@ -447,7 +447,7 @@ pub(super) fn apply(context: &Context, plan: &Plan) -> Result<()> {
         return Err("Select at least one branch for cleanup.".into());
     }
     let frozen_config = fs::read(context.common.join("config")).map_err(err)?;
-    let fresh = analyze(&context.root, crate::ui::time::now_unix())?;
+    let fresh = analyze(&context.root, crate::time::now_unix())?;
     let candidates: HashMap<_, _> = fresh
         .candidates
         .iter()
@@ -678,7 +678,7 @@ mod tests {
             output(&self.root, args).unwrap()
         }
         fn candidate(&self, name: &str) -> Candidate {
-            analyze(&self.root, crate::ui::time::now_unix())
+            analyze(&self.root, crate::time::now_unix())
                 .unwrap()
                 .candidates
                 .into_iter()
@@ -974,7 +974,7 @@ mod tests {
         f.git(&["push", "-q", "origin", "main:refs/heads/topic"]);
         f.git(&["branch", "origin/topic", "main"]);
         f.git(&["tag", "fixes/task-123", "old/local"]);
-        let analysis = analyze(&f.root, crate::ui::time::now_unix()).unwrap();
+        let analysis = analyze(&f.root, crate::time::now_unix()).unwrap();
         assert!(
             analysis
                 .candidates
@@ -1071,7 +1071,7 @@ mod tests {
         )
         .unwrap();
         let before = refs_at(&f.bare);
-        let branches: Vec<_> = analyze(&f.root, crate::ui::time::now_unix())
+        let branches: Vec<_> = analyze(&f.root, crate::time::now_unix())
             .unwrap()
             .candidates
             .into_iter()
@@ -1173,7 +1173,7 @@ mod tests {
             f.git(&["update-ref", &format!("refs/remotes/origin/{name}"), oid]);
         }
         command::checked(&f.bare, &["update-ref", "refs/heads/server-ahead", &ahead]).unwrap();
-        let analysis = analyze(&f.root, crate::ui::time::now_unix()).unwrap();
+        let analysis = analyze(&f.root, crate::time::now_unix()).unwrap();
         assert!(analysis.warnings.is_empty());
         let missing = analysis
             .candidates
@@ -1335,7 +1335,7 @@ mod tests {
             "remote.origin.url",
             f._dir.path().join("offline.git").to_str().unwrap(),
         ]);
-        let analysis = analyze(&f.root, crate::ui::time::now_unix()).unwrap();
+        let analysis = analyze(&f.root, crate::time::now_unix()).unwrap();
         assert!(!analysis.warnings.is_empty());
         assert!(
             !analysis
@@ -1373,7 +1373,7 @@ mod tests {
             "refs/remotes/origin/HEAD",
             "refs/remotes/origin/default-orphan",
         ]);
-        let analysis = analyze(&f.root, crate::ui::time::now_unix()).unwrap();
+        let analysis = analyze(&f.root, crate::time::now_unix()).unwrap();
         assert!(
             !analysis
                 .candidates
@@ -1472,7 +1472,7 @@ mod tests {
             "remote.origin.url",
             f._dir.path().join("offline.git").to_str().unwrap(),
         ]);
-        let analysis = analyze(&f.root, crate::ui::time::now_unix()).unwrap();
+        let analysis = analyze(&f.root, crate::time::now_unix()).unwrap();
         assert!(!analysis.warnings.is_empty());
         assert!(
             !analysis
@@ -1505,7 +1505,7 @@ mod tests {
         command::checked(&f.bare, &["update-ref", "refs/heads/fixes/task-123", &old]).unwrap();
         assert!(f.run(plan).result.is_err());
         assert!(
-            !analyze(&f.root, crate::ui::time::now_unix())
+            !analyze(&f.root, crate::time::now_unix())
                 .unwrap()
                 .candidates
                 .iter()
@@ -1513,7 +1513,7 @@ mod tests {
         );
         command::checked(&f.bare, &["update-ref", "-d", "refs/heads/fixes/task-123"]).unwrap();
         assert!(
-            !analyze(&f.root, crate::ui::time::now_unix())
+            !analyze(&f.root, crate::time::now_unix())
                 .unwrap()
                 .candidates
                 .iter()
@@ -1524,7 +1524,7 @@ mod tests {
             "remote.origin.url",
             f._dir.path().join("offline.git").to_str().unwrap(),
         ]);
-        let analysis = analyze(&f.root, crate::ui::time::now_unix()).unwrap();
+        let analysis = analyze(&f.root, crate::time::now_unix()).unwrap();
         assert!(!analysis.warnings.is_empty());
         assert!(analysis.candidates.is_empty());
     }
@@ -1535,7 +1535,7 @@ mod tests {
         f.git(&["branch", "alias", "fixes/task-123"]);
         f.git(&["config", "branch.alias.remote", "origin"]);
         f.git(&["config", "branch.alias.merge", "refs/heads/fixes/task-123"]);
-        let analysis = analyze(&f.root, crate::ui::time::now_unix()).unwrap();
+        let analysis = analyze(&f.root, crate::time::now_unix()).unwrap();
         assert!(!analysis.candidates.iter().any(|c| c.name == "alias"
             || c.name == "fixes/task-123"
             || c.name == "origin/fixes/task-123"));
@@ -1559,7 +1559,7 @@ mod tests {
             .is_err()
         );
         assert_eq!(
-            analyze(&f.root, crate::ui::time::now_unix())
+            analyze(&f.root, crate::time::now_unix())
                 .unwrap()
                 .excluded_worktrees,
             2
@@ -1646,7 +1646,7 @@ mod tests {
         let f = Fixture::new();
         large_branches(&f, 300);
         let server = refs_at(&f.bare);
-        let branches: Vec<_> = analyze(&f.root, crate::ui::time::now_unix())
+        let branches: Vec<_> = analyze(&f.root, crate::time::now_unix())
             .unwrap()
             .candidates
             .into_iter()
@@ -1750,7 +1750,7 @@ mod tests {
             }
             let server = refs_at(&f.bare);
             let start = std::time::Instant::now();
-            let analysis = analyze(&f.root, crate::ui::time::now_unix()).unwrap();
+            let analysis = analyze(&f.root, crate::time::now_unix()).unwrap();
             let analysis_ms = start.elapsed().as_secs_f64() * 1000.;
             let branches = analysis
                 .candidates

@@ -103,7 +103,7 @@ impl Desktop {
                 })
                 .collect();
         }
-        let query = &self.engine.app.search.text.value;
+        let query = &self.engine.app.search.text;
         if self.multi_details.query != *query {
             self.multi_details.query = query.clone();
             for block in self.multi_details.documents.values() {
@@ -162,7 +162,7 @@ impl Desktop {
                             block.update(cx, |s, cx| {
                                 s.set_document(
                                     crate::desktop_details::document(&details),
-                                    &v.engine.app.search.text.value,
+                                    &v.engine.app.search.text,
                                     cx,
                                 )
                             });

@@ -85,7 +85,7 @@ impl GraphCell {
     }
 }
 
-/// Number of distinct lane colours (see `graph::render::PALETTE`); must fit in a nibble.
+/// Number of distinct lane colours; must fit in a nibble.
 pub const COLOR_COUNT: u8 = 10;
 
 #[derive(Debug, Clone, Copy)]

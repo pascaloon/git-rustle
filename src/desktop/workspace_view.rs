@@ -202,7 +202,7 @@ impl Desktop {
         self.branch_filter
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.new_branch.update(cx, |state, cx| {
-            state.set_value(self.engine.app.pending.branch.value.clone(), window, cx)
+            state.set_value(self.engine.app.pending.branch.clone(), window, cx)
         });
         self.sync_inputs(window, cx);
     }

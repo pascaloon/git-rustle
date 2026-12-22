@@ -367,7 +367,7 @@ impl Desktop {
             {
                 self.action(Action::Select(0, false), window, cx);
                 assert!(!self.engine.app.pending.selected);
-                assert_eq!(self.engine.app.pending.description.value, DRAFT);
+                assert_eq!(self.engine.app.pending.description, DRAFT);
                 self.engine.mark("desktop scenario requested");
                 self.action(Action::Head, window, cx);
                 self.todo_advance(2);
@@ -377,7 +377,7 @@ impl Desktop {
                 assert!(app.pending.selected && !app.search.active());
                 assert_eq!(app.graph_selected(), app.pending.row());
                 assert!(app.pending.row() > 0);
-                assert_eq!(app.pending.description.value, DRAFT);
+                assert_eq!(app.pending.description, DRAFT);
                 let head_row = app.pending.row() + 1;
                 self.todo_bench.run.as_mut().unwrap().checks += 5;
                 self.hover_commit(head_row, true, cx);
@@ -425,7 +425,7 @@ impl Desktop {
                 let app = &self.engine.app;
                 assert!(app.pending.selected && app.parked_diff.is_some());
                 assert_eq!(app.graph_selected(), app.pending.row());
-                assert_eq!(app.pending.description.value, DRAFT);
+                assert_eq!(app.pending.description, DRAFT);
                 self.todo_bench.run.as_mut().unwrap().checks += 4;
                 self.todo_finish();
             }

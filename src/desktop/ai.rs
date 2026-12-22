@@ -659,7 +659,7 @@ impl Desktop {
                     && self.description.read(cx).value().as_ref() == description
                 {
                     let text = text.trim().to_string();
-                    self.engine.app.pending.description.value = text.clone();
+                    self.engine.app.pending.description = text.clone();
                     self.draft_text = text.clone();
                     self.description
                         .update(cx, |s, cx| s.set_value(text, window, cx));

@@ -146,14 +146,6 @@ impl ChangeSet {
         })
     }
 
-    pub fn checkbox(&self, node: usize) -> Option<&'static str> {
-        self.check_state(node).map(|state| match state {
-            CheckState::Unchecked => "[ ] ",
-            CheckState::Checked => "[x] ",
-            CheckState::Mixed => "[-] ",
-        })
-    }
-
     pub fn checked_count(&self) -> usize {
         self.checked_files
     }
@@ -204,17 +196,6 @@ impl ChangeSet {
             },
             None => self.totals.get(node).filter(|t| t.2).map(|t| (t.0, t.1)),
         }
-    }
-
-    /// Whole-set totals.
-    pub fn total(&self) -> (u32, u32) {
-        self.stats
-            .iter()
-            .flatten()
-            .fold((0, 0), |(a, r), s| match s {
-                Stat::Lines { added, removed } => (a + added, r + removed),
-                Stat::Opaque => (a, r),
-            })
     }
 }
 
@@ -297,7 +278,6 @@ mod tests {
             },
         )]);
         assert_eq!(cs.node_total(src), Some((7, 3)));
-        assert_eq!(cs.total(), (7, 3));
         let img = cs.tree.visible[3].node;
         assert_eq!(cs.node_total(img), None, "binary has no counts");
         assert!(!cs.wants_stats());
@@ -309,6 +289,6 @@ mod tests {
                 removed: 9,
             },
         )]);
-        assert_eq!(cs.total(), (7, 3));
+        assert_eq!(cs.node_total(src), Some((7, 3)));
     }
 }

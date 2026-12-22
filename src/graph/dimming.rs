@@ -102,12 +102,8 @@ fn mark_span(cells: &[GraphCell], flags: &mut [u8], a: usize, b: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::{
-        layout::Layout,
-        render::{lane_color, render_row},
-    };
+    use crate::graph::layout::Layout;
     use crate::model::CommitRec;
-    use crate::term::{Color, Screen};
 
     fn id(n: u8) -> ObjectId {
         ObjectId::from_bytes_or_panic(&[n; 20])
@@ -152,32 +148,6 @@ mod tests {
     fn remote_merge_dims_other_parent_colors_and_intervening_rows() {
         let h = history(&[(4, &[3, 2]), (3, &[1]), (2, &[1]), (1, &[])]);
         assert_rows(&h, 4, &[&[3, 1], &[0, 1], &[0, 0], &[0, 0]]);
-        let flags = build(&h, |oid| *oid == id(4));
-        let mut screen = Screen::new(4, 2);
-        for i in 0..2 {
-            render_row(
-                &mut screen,
-                0,
-                i as u16,
-                h.row_cells(i),
-                h.commits[i].node_lane,
-                false,
-                &flags[h.commits[i].row.range()],
-                Color::Default,
-                4,
-            );
-        }
-        let cells = screen.test_cells();
-        assert_eq!(cells[1].ch, '─');
-        assert_eq!(
-            cells[1].style.fg,
-            lane_color(h.row_cells(0)[1].color()).dimmed()
-        );
-        assert_eq!(cells[2].ch, '╮');
-        assert_eq!(cells[2].style.fg, cells[1].style.fg);
-        assert_eq!(cells[6].ch, '│');
-        assert_eq!(cells[6].style.fg, cells[1].style.fg);
-        assert_eq!(cells[4].style.fg, lane_color(h.row_cells(1)[0].color()));
     }
 
     #[test]
